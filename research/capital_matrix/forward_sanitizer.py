@@ -21,7 +21,7 @@ SCHEMA = "SP2L_FORWARD_SANITIZED_INTAKE_V1"
 SENSITIVE_KEY = re.compile(
     r"(?:^|_)(?:account|login|username|user_name|password|passwd|token|secret|"
     r"api_key|authorization|email|phone|mobile|ip|hostname|computer_name|"
-    r"machine_name|terminal_path|terminal|file_path|filepath|path|cwd|working_directory|broker_server|account_server|server|broker|company|company_name|user)(?:$|_)",
+    r"machine_name|terminal_path|terminal|file_path|filepath|path|cwd|working_directory|broker_server|account_server|server|broker|company|company_name|user|comment|note|description|message|reason|details)(?:$|_)",
     re.IGNORECASE,
 )
 IDENTIFIER_KEY = re.compile(
