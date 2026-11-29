@@ -135,3 +135,33 @@ def test_current_purpose_blocklist_accepts_unknown_nonempty_holdout_label_charac
 
     assert entry.disposition is UsageDisposition.ALLOWED
     assert entry.purpose == "UNRECOGNIZED_SYNTHETIC_PURPOSE"
+
+
+def test_current_holdout_reuse_helper_allows_same_dataset_id_characterization():
+    # This characterizes the helper's current identity comparison only.
+    # It does not approve repeated use of a Validation or Fresh Holdout dataset.
+    registry = DatasetRegistry()
+    d = dataset(role=DatasetRole.FRESH_HOLDOUT, immutable=True)
+    registry.register(d, "CONTENT-ABC")
+
+    registry.assert_no_holdout_reuse(
+        dataset(role=DatasetRole.FRESH_HOLDOUT, dataset_id=d.dataset_id, immutable=True),
+        "CONTENT-ABC",
+    )
+
+
+def test_current_usage_ledger_accepts_repeated_fresh_holdout_use_characterization():
+    # Current behavior only: record() does not consult prior usage entries.
+    # This is not an approval of repeat use or a decision about single-use policy.
+    registry = DatasetRegistry()
+    d = dataset(role=DatasetRole.FRESH_HOLDOUT, immutable=True)
+    registry.register(d, "CONTENT-ABC")
+    ledger = DatasetUsageLedger(registry)
+
+    first = ledger.record(spec(d), "CONTENT-ABC", purpose="FRESH_HOLDOUT_TEST")
+    second = ledger.record(spec(d), "CONTENT-ABC", purpose="FRESH_HOLDOUT_TEST")
+
+    assert first.disposition is UsageDisposition.ALLOWED
+    assert second.disposition is UsageDisposition.ALLOWED
+    assert len(ledger.entries()) == 2
+    assert ledger.entries() == (first, second)
