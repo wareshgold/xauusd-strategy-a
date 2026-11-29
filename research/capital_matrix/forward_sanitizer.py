@@ -21,7 +21,7 @@ SCHEMA = "SP2L_FORWARD_SANITIZED_INTAKE_V1"
 SENSITIVE_KEY = re.compile(
     r"(?:^|_)(?:account|login|username|user_name|password|passwd|token|secret|"
     r"api_key|authorization|email|phone|mobile|ip|hostname|computer_name|"
-    r"machine_name|terminal_path|file_path|filepath|broker_server|account_server)(?:$|_)",
+    r"machine_name|terminal_path|terminal|file_path|filepath|path|cwd|working_directory|broker_server|account_server|server|broker|company|company_name|user)(?:$|_)",
     re.IGNORECASE,
 )
 IDENTIFIER_KEY = re.compile(
@@ -204,7 +204,7 @@ def sanitize_bundle(
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise SanitizationError(f"OUTPUT_JSON_INVALID:{name}") from exc
         text_value = data.decode("utf-8")
-        if EMAIL_RE.search(text_value) or WINDOWS_PATH_RE.search(text_value) or UNIX_HOME_RE.search(text_value):
+        if EMAIL_RE.search(text_value) or IPV4_RE.search(text_value) or WINDOWS_PATH_RE.search(text_value) or UNIX_HOME_RE.search(text_value):
             raise SanitizationError(f"RESIDUAL_SENSITIVE_PATTERN:{name}")
 
     destination.mkdir(parents=True, exist_ok=False)
