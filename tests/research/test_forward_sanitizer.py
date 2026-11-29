@@ -15,7 +15,7 @@ class ForwardSanitizerTests(unittest.TestCase):
         trailing = root / "trailing.json"
         events.write_text(
             '{"event":"ORDER","order":123456,"position":987654,"price":2650.1,'
-            '"account_login":847788,"account_server":"private-broker","note":"C:\\\\Users\\\\Alice\\\\secret"}\n'
+            '"account_login":847788,"account_server":"private-broker","comment":"private operator annotation","note":"C:\\\\Users\\\\Alice\\\\secret"}\n'
             '{"event":"DEAL","order":123456,"deal":222333,"profit":12.5}\n',
             encoding="utf-8",
         )
@@ -34,6 +34,8 @@ class ForwardSanitizerTests(unittest.TestCase):
             rows = [json.loads(line) for line in (output / "events.jsonl").read_text().splitlines()]
             self.assertEqual(rows[0]["account_login"], "[REDACTED]")
             self.assertEqual(rows[0]["account_server"], "[REDACTED]")
+            self.assertEqual(rows[0]["comment"], "[REDACTED]")
+            self.assertEqual(rows[0]["note"], "[REDACTED]")
             self.assertEqual(rows[0]["price"], 2650.1)
             self.assertEqual(rows[1]["profit"], 12.5)
             self.assertEqual(rows[0]["order"], rows[1]["order"])
