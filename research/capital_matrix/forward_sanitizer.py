@@ -25,7 +25,7 @@ SENSITIVE_KEY = re.compile(
     re.IGNORECASE,
 )
 IDENTIFIER_KEY = re.compile(
-    r"^(?:ticket|order|order_id|deal|deal_id|position|position_id|request_id)$",
+    r"^(?:ticket|order|order_id|order_ticket|deal|deal_id|deal_ticket|position|position_id|position_ticket|request_id)$",
     re.IGNORECASE,
 )
 EMAIL_RE = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
@@ -151,7 +151,7 @@ def sanitize_bundle(
         raise SanitizationError(f"OUTPUT_DIRECTORY_ALREADY_EXISTS:{destination}")
     resolved_destination = destination.resolve()
     for path in inputs.values():
-        if resolved_destination == path.resolve() or path.resolve() in resolved_destination.parents:
+        if resolved_destination == path.resolve() or path.parent.resolve() in resolved_destination.parents:
             raise SanitizationError("OUTPUT_MUST_NOT_OVERWRITE_OR_NEST_INSIDE_SOURCE")
 
     raw_events = inputs["events"].read_bytes()
