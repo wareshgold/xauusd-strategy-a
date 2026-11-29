@@ -167,7 +167,10 @@ def test_initial_account_preflight_failure_hook_runs_before_start_and_polling():
         node.lineno for node in ast.walk(main) if isinstance(node, ast.While)
     )
     assert notify_lines
-    assert min(notify_lines) > account_query_line
+    # MT5 initialize failures are notified before account_info; account-preflight
+    # failures are notified after it. Check the final notification is still
+    # before START and polling, rather than requiring every notification after it.
+    assert max(notify_lines) > account_query_line
     assert max(notify_lines) < start_event_line < polling_loop_line
     assert "startup_failure_hook" in source
 
