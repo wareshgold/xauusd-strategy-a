@@ -186,10 +186,10 @@ def sanitize_bundle(
         )).encode("utf-8"),
         "forward_state.json": (json.dumps(
             clean_forward, ensure_ascii=False, indent=2, sort_keys=True
-        ) + "\\n").encode("utf-8"),
+        ) + "\n").encode("utf-8"),
         "trailing_state.json": (json.dumps(
             clean_trailing, ensure_ascii=False, indent=2, sort_keys=True
-        ) + "\\n").encode("utf-8"),
+        ) + "\n").encode("utf-8"),
     }
 
     # Final structural gate: all outputs must parse, and obvious sensitive
