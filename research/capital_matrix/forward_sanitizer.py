@@ -16,7 +16,6 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from research.capital_matrix.forward_intake import IntakeError
 
 SCHEMA = "SP2L_FORWARD_SANITIZED_INTAKE_V1"
 SENSITIVE_KEY = re.compile(
@@ -29,10 +28,10 @@ IDENTIFIER_KEY = re.compile(
     r"^(?:ticket|order|order_id|deal|deal_id|position|position_id|request_id)$",
     re.IGNORECASE,
 )
-EMAIL_RE = re.compile(r"(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b")
-IPV4_RE = re.compile(r"\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b")
-WINDOWS_PATH_RE = re.compile(r"(?i)\\b[A-Z]:\\\\(?:[^\\s\\\"'<>|]+)")
-UNIX_HOME_RE = re.compile(r"(?<![A-Za-z0-9])/(?:home|Users)/[^\\s\\\"'<>]+")
+EMAIL_RE = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+WINDOWS_PATH_RE = re.compile(r"(?i)\b[A-Z]:\\(?:[^\s\"'<>|]+)")
+UNIX_HOME_RE = re.compile(r"(?<![A-Za-z0-9])/(?:home|Users)/[^\s\"'<>]+")
 
 
 class SanitizationError(ValueError):
@@ -44,7 +43,7 @@ def _sha256(data: bytes) -> str:
 
 
 def _alias(key: bytes, namespace: str, value: Any) -> str:
-    message = (namespace + "\\0" + str(value)).encode("utf-8")
+    message = (namespace + "\0" + str(value)).encode("utf-8")
     digest = hmac.new(key, message, hashlib.sha256).hexdigest()[:16].upper()
     return f"{namespace.upper()}_{digest}"
 
@@ -79,10 +78,15 @@ def _sanitize_value(value: Any, key_name: str, key: bytes, audit: dict[str, int]
 
 def _sanitize_nested(value: Any, key_name: str, key: bytes, audit: dict[str, int]) -> Any:
     if isinstance(value, dict):
-        return {
-            str(k): _sanitize_value(v, str(k), key, audit)
-            for k, v in value.items()
-        }
+        result: dict[str, Any] = {}
+        identifier_map = key_name.lower() in {"positions", "orders", "deals", "position_states"}
+        for raw_name, item in value.items():
+            name = str(raw_name)
+            output_name = _alias(key, key_name.rstrip("s").upper(), name) if identifier_map and name.isdigit() else name
+            result[output_name] = _sanitize_value(item, name, key, audit)
+            if output_name != name:
+                audit["mapping_keys_pseudonymized"] += 1
+        return result
     if isinstance(value, list):
         return [_sanitize_nested(item, key_name, key, audit) for item in value]
     if isinstance(value, str):
@@ -91,7 +95,6 @@ def _sanitize_nested(value: Any, key_name: str, key: bytes, audit: dict[str, int
             audit[finding.lower()] += 1
         return cleaned
     return value
-
 
 def _load_json_object(path: Path) -> tuple[dict[str, Any], bytes]:
     raw = path.read_bytes()
@@ -178,7 +181,7 @@ def sanitize_bundle(
 
     outputs = {
         "events.jsonl": ("".join(
-            json.dumps(row, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\\n"
+            json.dumps(row, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n"
             for row in clean_events
         )).encode("utf-8"),
         "forward_state.json": (json.dumps(
@@ -240,7 +243,7 @@ def sanitize_bundle(
             "Original files are read-only and are never copied into the output directory.",
         ],
     }
-    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     with (destination / "sanitization_manifest.json").open("xb") as stream:
         stream.write(manifest_bytes)
     return manifest
