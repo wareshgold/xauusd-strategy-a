@@ -152,7 +152,7 @@ def sanitize_bundle(
         raise SanitizationError(f"OUTPUT_DIRECTORY_ALREADY_EXISTS:{destination}")
     resolved_destination = destination.resolve()
     for path in inputs.values():
-        if resolved_destination == path.resolve() or path.parent.resolve() in resolved_destination.parents:
+        if resolved_destination == path.resolve() or resolved_destination in path.resolve().parents:
             raise SanitizationError("OUTPUT_MUST_NOT_OVERWRITE_OR_NEST_INSIDE_SOURCE")
 
     raw_events = inputs["events"].read_bytes()
