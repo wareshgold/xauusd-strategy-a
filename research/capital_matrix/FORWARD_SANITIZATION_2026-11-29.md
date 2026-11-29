@@ -10,6 +10,9 @@ trading decisions.
 - Output must be a new directory and cannot be nested inside a source file.
 - Sensitive fields (account/login, credentials, contact/network identifiers,
   host and local path fields) are replaced with `[REDACTED]`.
+- Recognized free-text fields (`comment`, `note`, `description`, `message`,
+  `reason`, and `details`) are fully replaced with `[REDACTED]`; their contents
+  are not needed for numeric trade research and may contain private annotations.
 - Order/deal/position/ticket identifiers are replaced with stable HMAC-SHA256
   aliases. The 32-byte key remains local and must not be published.
 - Price, timestamps, volume, profit, commission, swap, fees and other ordinary
@@ -18,8 +21,8 @@ trading decisions.
 - The manifest includes source and sanitized hashes, but no source values.
 
 This is pseudonymization, not encryption or a guarantee of complete anonymity.
-Free text and unfamiliar schemas require manual review. Never publish the output
-without inspecting the report and all three sanitized files.
+Unrecognized free-text keys and unfamiliar schemas still require manual review.
+Never publish the output without inspecting the report and all three sanitized files.
 
 ## Local PowerShell usage
 
