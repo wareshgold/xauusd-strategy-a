@@ -226,3 +226,50 @@ def test_robustness_factory_currently_rejects_validation_handoff_characterizatio
 
     with pytest.raises(RobustnessFactoryError, match="must consume a Stability handoff"):
         RobustnessFactory(runner).prepare_and_run(characterized_context)
+
+
+def test_robustness_factory_currently_accepts_dataset_id_and_window_drift_characterization(tmp_path):
+    # The Stability handoff binds content SHA/artifact ID, but this call path
+    # currently does not compare Dataset ID, data revision, or time window.
+    # This characterizes behavior only; it does not approve identity substitution.
+    runner, context = _context(tmp_path)
+    changed_dataset = replace(
+        context.spec.dataset,
+        dataset_id="MT5-DEV-OTHER",
+        data_revision="MT5-M1-OTHER",
+        start="2026-10-06T00:00:00Z",
+        end="2026-10-08T05:30:00Z",
+    )
+    changed_spec = replace(context.spec, dataset=changed_dataset)
+
+    result = RobustnessFactory(runner).prepare_and_run(
+        replace(context, spec=changed_spec)
+    )
+
+    assert result.result.accepted is True
+    assert result.result.record.dataset_id == "MT5-DEV-OTHER"
+    assert result.result.record.data_revision == "MT5-M1-OTHER"
+
+
+def test_robustness_factory_currently_accepts_dataset_role_drift_characterization(tmp_path):
+    # Same Stability handoff and same artifact are consumed under a different
+    # Dataset role. This is current behavior, not role-policy approval.
+    runner, context = _context(tmp_path)
+    changed_dataset = replace(
+        context.spec.dataset,
+        dataset_id="MT5-VALIDATION-OTHER",
+        role=DatasetRole.UNTOUCHED_VALIDATION,
+        data_revision="MT5-M1-VALIDATION",
+        start="2026-10-06T00:00:00Z",
+        end="2026-10-08T05:30:00Z",
+        immutable=True,
+    )
+    changed_spec = replace(context.spec, dataset=changed_dataset)
+
+    result = RobustnessFactory(runner).prepare_and_run(
+        replace(context, spec=changed_spec)
+    )
+
+    assert result.result.accepted is True
+    assert result.result.record.dataset_id == "MT5-VALIDATION-OTHER"
+    assert result.result.record.dataset_role == DatasetRole.UNTOUCHED_VALIDATION.value
