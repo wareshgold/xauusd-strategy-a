@@ -174,6 +174,7 @@ def sanitize_bundle(
     audit: dict[str, int] = {
         "sensitive_fields_redacted": 0,
         "identifiers_pseudonymized": 0,
+        "mapping_keys_pseudonymized": 0,
     }
 
     clean_events = [_sanitize_nested(row, "", key, audit) for row in parsed_events]
