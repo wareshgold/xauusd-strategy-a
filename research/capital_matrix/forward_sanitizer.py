@@ -82,7 +82,8 @@ def _sanitize_nested(value: Any, key_name: str, key: bytes, audit: dict[str, int
         identifier_map = key_name.lower() in {"positions", "orders", "deals", "position_states"}
         for raw_name, item in value.items():
             name = str(raw_name)
-            output_name = _alias(key, key_name.rstrip("s").upper(), name) if identifier_map and name.isdigit() else name
+            namespace = {"positions": "POSITION", "position_states": "POSITION", "orders": "ORDER", "deals": "DEAL"}.get(key_name.lower(), key_name.upper())
+            output_name = _alias(key, namespace, name) if identifier_map and name.isdigit() else name
             result[output_name] = _sanitize_value(item, name, key, audit)
             if output_name != name:
                 audit["mapping_keys_pseudonymized"] += 1
