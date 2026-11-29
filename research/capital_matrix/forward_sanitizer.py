@@ -92,7 +92,7 @@ def _sanitize_nested(value: Any, key_name: str, key: bytes, audit: dict[str, int
     if isinstance(value, str):
         cleaned, findings = _scrub_string(value)
         for finding in findings:
-            audit[finding.lower()] += 1
+            audit[finding.lower()] = audit.get(finding.lower(), 0) + 1
         return cleaned
     return value
 
