@@ -148,6 +148,7 @@ def _verify_existing_demo_terminal(mt5: Any) -> dict[str, Any]:
 
 def collect_inventory(mt5: Any) -> dict[str, Any]:
     """Collect all active orders for SYMBOL, regardless of magic or order type."""
+    started_at = _now()
     environment = _verify_existing_demo_terminal(mt5)
 
     try:
@@ -168,7 +169,10 @@ def collect_inventory(mt5: Any) -> dict[str, Any]:
         try:
             ticket = int(getattr(row, "ticket"))
             magic = int(getattr(row, "magic", 0) or 0)
-            volume = float(getattr(row, "volume_current", getattr(row, "volume_initial", 0.0)) or 0.0)
+            current_volume = getattr(row, "volume_current", None)
+            if current_volume is None:
+                current_volume = getattr(row, "volume_initial", 0.0)
+            volume = float(current_volume or 0.0)
             order_type = int(getattr(row, "type"))
             symbol = str(getattr(row, "symbol", "") or "")
             setup_time = getattr(row, "time_setup", None)
@@ -198,7 +202,7 @@ def collect_inventory(mt5: Any) -> dict[str, Any]:
 
     return {
         "protocol": "MT5_READ_ONLY_ACTIVE_ORDERS_INVENTORY_20261130",
-        "started_at": _now(),
+        "started_at": started_at,
         "finished_at": _now(),
         "environment": environment,
         "symbol_filter": SYMBOL,
