@@ -174,3 +174,28 @@ A further source review of `_run_scoped_pending_lifecycle` and `_run_scoped_symb
 - The availability marker must be refreshed for every poll so a previous successful snapshot cannot leak into a later failed poll.
 
 This integration is not yet implemented. Before connecting the wrapper, add deterministic caller-level tests for success, exception, `None`, and stale-snapshot prevention. Keep collector fail-fast behavior and do not alter the active Runner or production branch.
+
+
+## Caller snapshot propagation — test-first checkpoint (2026-11-30)
+
+The base runner source confirms that the callback sequence is executed for each configured symbol in this order:
+
+1. `enforce_pending_order_expiry`
+2. `monitor_pending_order_lifecycle`
+3. `monitor_position_lifecycle`
+4. `monitor_symbol_lifecycle`
+
+The V3.1 pending-lifecycle callback can return early on an exception or `None` from `orders_get`; the symbol-lifecycle callback still runs afterward. The propagation contract therefore requires:
+
+- Reset snapshot availability to unavailable at the start of every pending-lifecycle callback/poll.
+- Publish a set only after a successful `orders_get` result; an empty successful result must remain distinguishable from failure.
+- Filter published IDs to positive tickets matching the configured symbol, runner magic, and BUY_LIMIT/SELL_LIMIT types.
+- Consume the result once in symbol lifecycle; the next poll must not inherit it.
+- Pass unavailable as `None` to the collector, preserving its fail-closed behavior.
+- Keep collector query failures fail-fast; no partial-result delivery.
+
+Test-first commit: `99c053b51bb87f6117b77a126d7e7a2d5c806859`
+
+Added `tests/test_sp2l_active_order_snapshot.py`, specifying the poll-scoped snapshot contract without importing the runner or initializing MT5. It covers successful filtering, successful-empty versus unavailable, exception path, one-shot consumption, and stale-snapshot reset. The tests reference the not-yet-created helper module and are intentionally expected to fail at collection until the helper is implemented. No caller or collector code was changed in this checkpoint.
+
+Next: implement the small poll-scoped snapshot helper in the research branch, then add caller-wiring tests around the wrapper's reset/publish/consume sequence before connecting it to the V3.1 callback. No MT5 runtime validation or production deployment is implied.
