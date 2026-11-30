@@ -122,3 +122,16 @@ No source implementation, active Runner, Observer, MT5 state, trading configurat
 2. Add/adjust deterministic synthetic tests for active deferral, later history resolution, mixed active/historical IDs, unavailable active snapshot, and retained fail-fast behavior.
 3. Run the isolated relevant test file and record exact output/exit code.
 4. Only after the fixture behavior is reviewed, consider a research-branch implementation change. No merge or runtime deployment is implied.
+
+
+## Test-first fixture update — 2026-11-30
+
+- Added active-snapshot candidate tests in `tests/test_sp2l_tracked_deal_history.py`.
+- Test commit: `924c263c3d614bdb39532acf4a1202384f3c9dc4`.
+- Updated fixture contract with explicit API candidate semantics:
+  - empty set = successful snapshot with no active owned tickets;
+  - non-empty set = successful snapshot with those active tickets deferred;
+  - `None` = unavailable snapshot and must fail closed before history queries.
+- Contract documentation commit: `3e0cbc2f99e6db66b8382f0ff516f7cc6fc3018a`.
+
+The tests are intentionally test-first and are expected to fail against the unchanged collector because it does not yet accept `active_order_ids`. No implementation code or V3.1 caller has been changed. A local test run is now needed to verify collection/syntax and capture the expected pre-implementation failure; after that, the fixture/API can be reviewed before a separate research-only implementation commit.
