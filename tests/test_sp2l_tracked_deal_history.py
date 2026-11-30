@@ -85,3 +85,64 @@ def test_missing_query_function_is_not_treated_as_empty():
             tracked_orders=set(),
             tracked_positions={70},
         )
+
+
+def test_active_pending_order_ticket_is_currently_queried_as_history_order():
+    """Characterize the active-order/history-query boundary without MT5.
+
+    The caller currently adds active pending tickets to tracked_orders, while
+    this collector has no active-order input. Therefore the ticket is queried
+    as historical even when the fixture represents it as active.
+    """
+    calls = []
+
+    def history_orders_get(**kwargs):
+        calls.append(kwargs)
+        return None
+
+    with pytest.raises(DealHistoryQueryError) as exc:
+        collect_tracked_deals(
+            history_deals_get=lambda **kwargs: [],
+            history_orders_get=history_orders_get,
+            symbol="XAUUSD.ecn",
+            tracked_orders={66964509},
+            tracked_positions=set(),
+        )
+
+    assert calls == [{"ticket": 66964509}]
+    assert exc.value.query == "history_orders_get"
+    assert exc.value.target == 66964509
+    assert "MT5 returned None" in exc.value.detail
+
+
+def test_one_order_history_failure_aborts_remaining_tracked_ids():
+    """Characterize current fail-fast behavior; no partial success is hidden."""
+    order_calls = []
+    deal_calls = []
+
+    def history_orders_get(**kwargs):
+        order_calls.append(kwargs["ticket"])
+        if kwargs["ticket"] == 10:
+            return None
+        return [SimpleNamespace(
+            ticket=kwargs["ticket"],
+            symbol="XAUUSD.ecn",
+            position_id=kwargs["ticket"] * 10,
+        )]
+
+    def history_deals_get(**kwargs):
+        deal_calls.append(kwargs["position"])
+        return []
+
+    with pytest.raises(DealHistoryQueryError) as exc:
+        collect_tracked_deals(
+            history_deals_get=history_deals_get,
+            history_orders_get=history_orders_get,
+            symbol="XAUUSD.ecn",
+            tracked_orders={10, 20},
+            tracked_positions={300},
+        )
+
+    assert exc.value.target == 10
+    assert order_calls == [10]
+    assert deal_calls == []
