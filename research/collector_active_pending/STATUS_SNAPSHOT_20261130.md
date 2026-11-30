@@ -250,3 +250,40 @@ Added `tests/test_sp2l_active_pending_snapshot_collector_flow.py` (commit `f8766
 3. Both a failed-query exception path (no publish after `begin_poll`) and an explicit `None` snapshot fail closed before either history function is called.
 
 This is deterministic synthetic coverage only. It does not import the V3.1 runner, initialize MT5, prove broker API semantics, or establish production readiness. Local execution is pending.
+
+
+## Combined synthetic regression result and MT5 probe gate — 2026-11-30
+
+The combined snapshot-to-collector test was executed locally by the user at exact HEAD `df82a9e08c98e9b7a2696c46c3b13f8d065a2a02`:
+
+- `TEST_EXIT=0`
+- `FINAL_HEAD=df82a9e08c98e9b7a2696c46c3b13f8d065a2a02`
+- `DIRTY_COUNT=0`
+
+The command included:
+- `tests/test_sp2l_active_pending_snapshot_collector_flow.py`
+- `tests/test_sp2l_active_order_snapshot.py`
+- `tests/test_sp2l_active_order_snapshot_caller.py`
+- `tests/test_sp2l_tracked_deal_history.py`
+- `tests/test_sp2l_history_query_failure_log.py`
+- `tests/test_sp2l_lifecycle_query_diagnostics.py`
+
+The user supplied exit code and clean-tree summary, not pytest stdout; no exact pass count is asserted.
+
+### Post-test source audit
+
+Reviewed the committed V3.1 caller and synthetic handoff:
+- Pending callback calls `begin_poll()` before `orders_get`; exception and `None` return without publishing.
+- A successful result is converted to a list, filtered/published by symbol, magic, and limit-order type.
+- Symbol callback consumes the snapshot before its no-tracked-IDs early return and passes the consumed value to the collector.
+- Collector rejects unavailable snapshot state before history queries; active tracked IDs are skipped for that poll, while other tracked orders and positions retain fail-fast history behavior.
+
+Important test boundary: the combined test exercises the concrete snapshot helper and collector over two synthetic polls; the caller-wiring tests are structural source tests. They do not execute the V3.1 callback against a live MT5 terminal. This must not be described as MT5 integration validation.
+
+### Next gate
+
+Added `research/collector_active_pending/MT5_READ_ONLY_PROBE_PROTOCOL_20261130.md` (commit `0d93eaaf7bc85d9c385a9b09c777c3d3e1c45628`). It specifies a bounded, read-only observation of active XAUUSD.ecn limit orders owned by magic 26092301 and their `history_orders_get(ticket=...)` results, including immediate `last_error()` capture and post-query active-state confirmation.
+
+The protocol prohibits order placement, cancellation, modification, closing, runner/observer restart, and runtime/config edits. It is a proposal only; it has not been executed. If no qualifying active demo order exists, the probe must stop without creating one.
+
+No MT5 root cause is confirmed. No merge, deployment, production decision, or change to the active Runner is authorized.
