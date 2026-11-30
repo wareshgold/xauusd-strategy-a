@@ -316,3 +316,14 @@ User executed the new probe tests together with the prior targeted regression su
 The user supplied the exit code and clean-tree summary, not the detailed pytest output; no exact test count is asserted. The probe tests use a fake MT5 interface and validate bounded sampling, read-only API call surface, result classification, natural active-order disappearance handling, and refusal to query when no unique qualifying BUY_LIMIT exists.
 
 This is synthetic test evidence only. The live MT5 probe remains unexecuted. No runner, terminal, order, or position was modified.
+
+
+## Additional terminal-attachment safety hardening — 2026-11-30
+
+Before any live execution, the probe was hardened to inspect running Windows processes and require the exact expected executable path `C:\\Program Files\\Otet Group MT5 Terminal\\terminal64.exe` to already be running. It then calls `mt5.initialize(path=expected_exe)` rather than relying on the terminal default. If that exact executable is not already running, the probe aborts without attempting initialization. The synthetic test fixture was updated to model this exact-path check.
+
+Commits:
+- Probe safety hardening: `586d2af3a2900af55cec66f9c675968ad5e3b0e7`
+- Updated synthetic test: `be0f5a7ab9c571d7dc12ccfbafb9afc656332fc7`
+
+The previously reported probe-test pass applies to the earlier revision, not this hardened revision. Re-run local regression is required before live read-only use.
