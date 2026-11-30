@@ -61,6 +61,13 @@ The V3.1 caller catches `DealHistoryQueryError`, logs `MT5_DEAL_HISTORY_QUERY_FA
 
 ## Test status
 
+Two tests-only characterization fixtures were added to `tests/test_sp2l_tracked_deal_history.py`:
+
+- An active pending ticket currently enters `history_orders_get(ticket=...)`; a `None` result is surfaced as `DealHistoryQueryError`.
+- A failure on the first tracked order currently aborts processing of later order IDs and tracked positions (fail-fast; no silent partial result).
+
+These tests characterize existing behavior; they do not prescribe the final fix and do not claim the active-pending hypothesis is proven.
+
 Baseline pytest has **not yet run**. At the last environment check, pytest was not installed in either the active Runner virtual environment or global Python 3.12. An isolated research-only test virtual environment was planned at:
 
 `C:\\Users\\Gilan Gloves\\AppData\\Local\\SP2L\\deal-history-pytest-venv`
