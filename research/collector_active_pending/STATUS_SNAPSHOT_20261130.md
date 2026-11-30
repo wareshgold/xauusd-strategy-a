@@ -327,3 +327,13 @@ Commits:
 - Updated synthetic test: `be0f5a7ab9c571d7dc12ccfbafb9afc656332fc7`
 
 The previously reported probe-test pass applies to the earlier revision, not this hardened revision. Re-run local regression is required before live read-only use.
+
+
+## Regression failure and test-double correction — 2026-11-30
+
+The first regression run against the exact-terminal-path hardening reported `6 failed, 28 passed`. All six failures shared one cause: the synthetic `FakeMT5.initialize()` test double did not accept the newly explicit `path` keyword. This was a test-interface mismatch, not evidence of an MT5 runtime failure. The probe correctly reached the explicit-path initialization call after the mocked exact-process-path check.
+
+Updated the fake to accept `path` and assert that it equals `EXPECTED_TERMINAL_DIR\\terminal64.exe`:
+- Test correction commit: `c61046efdd1d7100ba4fdde39131b0d78044c7ee`
+
+The corrected regression suite has not yet been rerun. Live probe remains blocked until it passes.
