@@ -135,3 +135,13 @@ def test_inventory_masks_account_login(monkeypatch):
 
 def test_type_mapping_reports_unknown_values_without_guessing():
     assert inventory._order_type_name(FakeMT5([]), 987) == "UNKNOWN_987"
+
+
+def test_volume_falls_back_to_initial_only_when_current_is_unavailable(monkeypatch):
+    allow_existing_terminal(monkeypatch)
+    row = active_order(ticket=404)
+    row.volume_current = None
+
+    result = inventory.collect_inventory(FakeMT5([row]))
+
+    assert result["orders"][0]["volume"] == 0.02
