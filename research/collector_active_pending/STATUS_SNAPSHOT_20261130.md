@@ -68,17 +68,22 @@ Two tests-only characterization fixtures were added to `tests/test_sp2l_tracked_
 
 These tests characterize existing behavior; they do not prescribe the final fix and do not claim the active-pending hypothesis is proven.
 
-Baseline pytest has **not yet run**. At the last environment check, pytest was not installed in either the active Runner virtual environment or global Python 3.12. An isolated research-only test virtual environment was planned at:
+Baseline pytest was executed locally in an isolated research-only virtual environment at:
 
 `C:\\Users\\Gilan Gloves\\AppData\\Local\\SP2L\\deal-history-pytest-venv`
 
-The test-environment setup and baseline result are pending user execution/output. Do not infer that tests pass.
+Exact tested revision: `712d28d5a7fe9212e012f1c5b849395308422a1f`
+
+Command: `python -m pytest -q tests/test_sp2l_tracked_deal_history.py`
+
+Result: **7 passed in 0.06s**; process exit code `0`.
+
+The worktree was clean after the test run. This is a passing baseline for this one test file only; it is not a full repository test-suite result, an MT5 integration test, or evidence that the suspected root cause is proven.
 
 ## Next research steps
 
-1. Complete isolated pytest setup and run the existing collector test file unchanged as a baseline.
-2. Agree on synthetic fixture/API expectations before changing collector production code.
-3. Cover at minimum:
+1. Define and review synthetic fixture/API expectations before changing collector production code.
+2. Cover at minimum:
    - active pending order not yet available in history;
    - pending-to-filled transition with history resolution;
    - active and historical orders coexisting, ensuring completed lifecycles are not unnecessarily blocked;
