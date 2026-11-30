@@ -221,3 +221,21 @@ The helper contract tests and structural caller tests have **not yet been execut
 `python -m pytest -q tests/test_sp2l_active_order_snapshot.py tests/test_sp2l_active_order_snapshot_caller.py tests/test_sp2l_tracked_deal_history.py`
 
 Expected coverage: success/filtering, successful-empty versus unavailable, exception path, None path, one-shot consumption, stale-poll reset, actual V3.1 callback reset/publish/consume wiring, collector receives the consumed same-poll IDs. The collector remains fail-fast. No MT5 integration test, root-cause confirmation, production deployment, or live-runner modification is implied.
+
+
+## Expanded local regression checkpoint — 2026-11-30
+
+User-reported local result for the expanded targeted regression command:
+
+- `TEST_EXIT=0`
+- `FINAL_HEAD=10db6530511afda6cea9832829eebabebc73657e`
+- `DIRTY_COUNT=0`
+
+The command covered:
+- `tests/test_sp2l_active_order_snapshot.py`
+- `tests/test_sp2l_active_order_snapshot_caller.py`
+- `tests/test_sp2l_tracked_deal_history.py`
+- `tests/test_sp2l_history_query_failure_log.py`
+- `tests/test_sp2l_lifecycle_query_diagnostics.py`
+
+The user-provided summary did not include pytest's per-file output or exact test count; therefore this checkpoint records exit code and clean-tree state only, not a numerical pass count. This remains local automated regression evidence. It does not establish MT5 integration behavior, confirm the active-order/history timing hypothesis, or authorize deployment.
