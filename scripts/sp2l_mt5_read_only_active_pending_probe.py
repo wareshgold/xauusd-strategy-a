@@ -225,11 +225,18 @@ def run_probe(mt5: Any) -> dict[str, Any]:
         result["samples"].append(sample)
 
         if not after_present:
-            result["terminal_status"] = (
-                "ORDER_NO_LONGER_ACTIVE_DURING_PROBE"
-                if before_present
-                else "ORDER_ALREADY_NOT_ACTIVE_AT_SAMPLE"
-            )
+            if before_present:
+                # The post-query snapshot confirms a natural transition out of
+                # the active set. Make one additional history query now that
+                # the ticket is no longer active.
+                sample["history_after_active_disappearance"] = _history_sample(
+                    mt5, ticket
+                )
+                result["terminal_status"] = "ORDER_NO_LONGER_ACTIVE_DURING_PROBE"
+            else:
+                # It had already disappeared before this sample; this sample's
+                # history query is therefore the post-transition observation.
+                result["terminal_status"] = "ORDER_ALREADY_NOT_ACTIVE_AT_SAMPLE"
             break
 
         result["terminal_status"] = "ORDER_REMAINED_ACTIVE_THROUGH_SAMPLES"
