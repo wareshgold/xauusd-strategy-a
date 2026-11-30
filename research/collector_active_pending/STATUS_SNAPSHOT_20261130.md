@@ -239,3 +239,14 @@ The command covered:
 - `tests/test_sp2l_lifecycle_query_diagnostics.py`
 
 The user-provided summary did not include pytest's per-file output or exact test count; therefore this checkpoint records exit code and clean-tree state only, not a numerical pass count. This remains local automated regression evidence. It does not establish MT5 integration behavior, confirm the active-order/history timing hypothesis, or authorize deployment.
+
+
+## Combined synthetic handoff regression added — 2026-11-30
+
+Added `tests/test_sp2l_active_pending_snapshot_collector_flow.py` (commit `f8766a0ca158cb3096af74922719c017c1f9000d`). Unlike the separate helper and collector unit tests, this test exercises their concrete handoff together across consecutive polls:
+
+1. A successful snapshot contains the tracked active order; the consumed ID is passed to the collector and history lookup is skipped.
+2. On the next poll, a successful empty snapshot is consumed; the same still-tracked order becomes eligible for history resolution and its linked position deals are returned.
+3. Both a failed-query exception path (no publish after `begin_poll`) and an explicit `None` snapshot fail closed before either history function is called.
+
+This is deterministic synthetic coverage only. It does not import the V3.1 runner, initialize MT5, prove broker API semantics, or establish production readiness. Local execution is pending.
