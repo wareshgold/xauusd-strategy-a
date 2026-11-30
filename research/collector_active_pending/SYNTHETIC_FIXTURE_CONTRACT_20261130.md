@@ -107,3 +107,22 @@ The V3.1 wrapper contains one direct runtime caller of this collector. It proces
 The next synthetic API candidate is to pass an explicit, successfully obtained active-order snapshot/ID set to the collector. IDs confirmed active in that same poll would be deferred from historical-order lookup; they remain tracked for resolution on a later poll. A failed or unavailable active snapshot must never be treated as an empty active set. This is a candidate for tests only, not an implementation decision or confirmed MT5 API semantic.
 
 Required added coverage: active ID deferred; later transition to history; mixed active/historical IDs; unavailable active snapshot; non-active query failure remains fail-fast; position-deal `None` remains a failure. No runtime or strategy behavior is changed by this contract update.
+
+
+## Test-first API candidate — 2026-11-30
+
+The research test commit `924c263c3d614bdb39532acf4a1202384f3c9dc4` specifies the following candidate collector input:
+
+- `active_order_ids=set()`: a successfully obtained active-order snapshot containing no runner-owned active order IDs.
+- `active_order_ids={...}`: a successfully obtained snapshot; those IDs are explicitly deferred from historical-order lookup for this poll.
+- `active_order_ids=None`: active-order snapshot unavailable; fail closed before any history query. It must not be interpreted as an empty set.
+
+The candidate tests require:
+1. Active pending ID is deferred without either order-history or deal-history lookup.
+2. The same ID resolves on a later poll when absent from a successful active snapshot.
+3. Active IDs do not block historical IDs or already tracked positions in the same poll.
+4. An unavailable active snapshot fails closed before history lookup.
+5. A non-active order-history failure remains fail-fast.
+6. Existing empty-result, `None`, exception, missing-function, filtering, uniqueness, and sorting behavior remains intact.
+
+These are deliberately test-first specifications. At this commit the collector has not been changed to accept `active_order_ids`; therefore the new tests are expected to fail until an implementation is separately reviewed. The V3.1 caller has not yet been changed to pass the active snapshot. No MT5 behavior is simulated as fact, and no runtime behavior has been changed.
