@@ -41,9 +41,11 @@ os.environ.setdefault("ALLOW_REAL_EXECUTION","true")
 
 import run_sp2l_author_replica_multi_symbol_forward_test as runner
 from sp2l_history_query_failure_log import HistoryQueryFailureLogGate
+from sp2l_active_order_snapshot import ActiveOrderSnapshot
 from sp2l_v31_startup_failure_alert import report_startup_failure
 
 _HISTORY_QUERY_FAILURE_LOG_GATE = HistoryQueryFailureLogGate()
+_ACTIVE_ORDER_SNAPSHOT = ActiveOrderSnapshot()
 _LIFECYCLE_QUERY_FAILURE_GATES = {}
 
 
@@ -481,6 +483,9 @@ def _run_scoped_pending(cfg_runtime, state):
         runner._cancel_pending_order(order, state)
 
 def _run_scoped_pending_lifecycle(cfg_runtime, state):
+    # Every poll starts unavailable. Only a successful orders_get result below
+    # may publish an active-ID set for the following symbol-lifecycle callback.
+    _ACTIVE_ORDER_SNAPSHOT.begin_poll()
     symbol, magic = cfg_runtime["symbol"], int(cfg_runtime["magic"])
     tracked = set(state["orders"])
     try:
@@ -499,6 +504,13 @@ def _run_scoped_pending_lifecycle(cfg_runtime, state):
         return
     _mark_lifecycle_query_success("orders_get_for_pending_lifecycle")
     active_orders = list(active_snapshot)
+    _ACTIVE_ORDER_SNAPSHOT.publish(
+        active_orders,
+        symbol=symbol,
+        magic=magic,
+        buy_limit_type=mt5.ORDER_TYPE_BUY_LIMIT,
+        sell_limit_type=mt5.ORDER_TYPE_SELL_LIMIT,
+    )
     # Reconcile only currently active limit orders carrying this runner's
     # symbol + magic. This restores lifecycle ownership after a restart without
     # replaying old signals, candidates, positions, or historical deals.
@@ -576,6 +588,9 @@ def _run_scoped_position_lifecycle(cfg_runtime, state):
 
 def _run_scoped_symbol_lifecycle(cfg_runtime, state):
     symbol, magic, pip = cfg_runtime["symbol"], cfg_runtime["magic"], cfg_runtime["pip_size"]
+    # Consume exactly once, including polls with no tracked IDs. None means the
+    # pending callback did not publish a successful same-poll snapshot.
+    active_order_ids = _ACTIVE_ORDER_SNAPSHOT.consume()
     tracked_orders, tracked_positions = set(state["orders"]), set(state["positions"])
     if not tracked_orders and not tracked_positions:
         return
@@ -594,6 +609,7 @@ def _run_scoped_symbol_lifecycle(cfg_runtime, state):
             symbol=symbol,
             tracked_orders=tracked_orders,
             tracked_positions=tracked_positions,
+            active_order_ids=active_order_ids,
             last_error=getattr(mt5, "last_error", None),
         )
     except DealHistoryQueryError as exc:
