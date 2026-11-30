@@ -99,3 +99,26 @@ The worktree was clean after the test run. This is a passing baseline for this o
 - Should per-ticket failures be isolated while preserving explicit fail-closed diagnostics for the failed ticket?
 
 No canonical SP2L geometry, P-Gap formula, AB=CD anchors/tolerance, fill semantics, or execution rules are defined or changed by this investigation.
+
+
+## Caller-safety audit update — 2026-11-30
+
+Caller audit report: `research/collector_active_pending/CALLER_AUDIT_20261130.md`
+
+- One direct runtime caller was identified: `scripts/run_sp2l_v3_1_xauusd_forward_test.py::_run_scoped_symbol_lifecycle`.
+- The caller catches the collector's first `DealHistoryQueryError`, logs it, saves state, and defers the complete lifecycle pass.
+- The caller delivers returned deals in sorted order and deliberately breaks after a Telegram delivery failure to preserve OPENED-to-CLOSED delivery ordering.
+- A partial result could omit an earlier lifecycle event from a failed position while allowing a later event from a successful position to be delivered. The current caller has no watermark/reorder buffer to make partial-subset delivery safe.
+
+**Recommendation after caller audit: retain Option A (fail-fast); do not implement Option B partial-result processing in the current caller.**
+
+A separate candidate for synthetic testing is explicit same-poll active-order snapshot input to the collector. Successfully observed active pending IDs would be deferred from historical-order lookup for that poll and remain tracked for a later poll. An unavailable/failed active snapshot must not be interpreted as an empty active set. This is not implemented and is not a claim about MT5 API return semantics.
+
+No source implementation, active Runner, Observer, MT5 state, trading configuration, canonical SP2L rule, or production branch was changed. The prior 7-test baseline remains the only executed test evidence; documentation updates do not constitute a new test run.
+
+## Updated next gate
+
+1. Review the caller-audit recommendation and the explicit active-snapshot candidate.
+2. Add/adjust deterministic synthetic tests for active deferral, later history resolution, mixed active/historical IDs, unavailable active snapshot, and retained fail-fast behavior.
+3. Run the isolated relevant test file and record exact output/exit code.
+4. Only after the fixture behavior is reviewed, consider a research-branch implementation change. No merge or runtime deployment is implied.
