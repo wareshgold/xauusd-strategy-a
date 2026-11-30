@@ -150,3 +150,27 @@ Changed file: `scripts/sp2l_tracked_deal_history.py`
 - Other historical order and position-deal query failure semantics remain fail-fast; no partial-result behavior was added.
 
 The implementation was verified by fetching the committed source from GitHub. The V3.1 wrapper has **not** been updated and currently does not supply `active_order_ids`; this research commit is therefore not a deployable/runtime-ready change. Before considering a caller update, inspect the exact active snapshot acquisition and failure path, verify symbol+magic ownership filtering, then run the isolated 10-test file locally. No MT5 integration result is available yet. No active Runner, Observer, account, MT5 state, canonical strategy rule, or production branch was changed.
+
+
+## Local synthetic test result — 2026-11-30
+
+Exact tested HEAD: `fa156562cbaaf485c7a9da41d74c7c3539d58569`
+
+Command: `python -m pytest -q tests/test_sp2l_tracked_deal_history.py`
+
+Result: **10 passed in 0.07s**; process exit code: `0`.
+
+The local research worktree reported no changes (`git status --short` was empty). This validates the current collector implementation against the 10 deterministic synthetic tests in that file only. It is not a full test-suite result and does not validate MT5 integration or confirm the suspected MT5 root cause.
+
+## Caller propagation safety finding — 2026-11-30
+
+A further source review of `_run_scoped_pending_lifecycle` and `_run_scoped_symbol_lifecycle` found an important integration condition:
+
+- The pending-lifecycle callback calls `mt5.orders_get(symbol=symbol)`.
+- On exception or `None`, it logs the query failure and returns.
+- The base callback sequence still proceeds to the symbol-lifecycle callback.
+- Therefore, the caller must explicitly propagate snapshot availability to the collector. It is unsafe to default to an empty active-ID set when the pending callback failed or returned early.
+- On a successful snapshot, only positive ticket IDs matching the configured symbol, this runner's magic, and BUY_LIMIT/SELL_LIMIT types should be supplied as active IDs.
+- The availability marker must be refreshed for every poll so a previous successful snapshot cannot leak into a later failed poll.
+
+This integration is not yet implemented. Before connecting the wrapper, add deterministic caller-level tests for success, exception, `None`, and stale-snapshot prevention. Keep collector fail-fast behavior and do not alter the active Runner or production branch.
