@@ -85,3 +85,22 @@ This is a candidate infrastructure design for synthetic testing only. It is not 
 - No changes to the active Runner, Observer, MT5 terminal, account, orders, positions, or runtime state.
 - No change to canonical SP2L geometry, P-Gap, AB=CD, fill semantics, or execution rules.
 - No claim that the active-pending timing hypothesis is confirmed.
+
+
+## Implementation follow-up — 2026-11-30
+
+The original audit above records the pre-implementation state. Its recommendation has since been implemented on the same research branch, without changing the fail-fast decision:
+
+- Added `scripts/sp2l_active_order_snapshot.py` for poll-scoped availability and one-shot consumption.
+- Updated the V3.1 wrapper to reset the snapshot at the start of each pending callback, publish only after a successful non-None `orders_get`, and consume/pass the same-poll IDs to the collector.
+- Added helper-contract and structural caller-wiring tests.
+- Collector behavior remains fail-fast for unavailable snapshots and all non-active history query failures. No partial-result processing was introduced.
+
+Relevant implementation commits:
+- `a4744070b4e970064705c5ff86e5b2d5b56415e9`
+- `aef7033d6a37cd8767883270df1269c58f23ed55`
+- `8575a4d2083a44967bc2c97953234a2c37c14b36`
+
+The user reports local synchronization succeeded, exact HEAD matched `6b907c94aa27f1e33439ac8e04422df6f1d1b85f`, the targeted pytest command exited 0, and the worktree remained clean. The captured summary did not include pytest's per-file pass count/output, so no exact pass count is asserted here.
+
+This is still research-branch test evidence only. No MT5 integration test, production merge, or runtime deployment is established. The active-pending timing explanation remains unconfirmed.
