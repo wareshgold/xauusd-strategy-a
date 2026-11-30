@@ -287,3 +287,19 @@ Added `research/collector_active_pending/MT5_READ_ONLY_PROBE_PROTOCOL_20261130.m
 The protocol prohibits order placement, cancellation, modification, closing, runner/observer restart, and runtime/config edits. It is a proposal only; it has not been executed. If no qualifying active demo order exists, the probe must stop without creating one.
 
 No MT5 root cause is confirmed. No merge, deployment, production decision, or change to the active Runner is authorized.
+
+
+## Read-only MT5 probe utility prepared — 2026-11-30
+
+The user confirmed that one active BUY_LIMIT exists now and has not yet been touched by price. This is a suitable naturally occurring observation candidate; no order will be created or manipulated.
+
+Added:
+- `scripts/sp2l_mt5_read_only_active_pending_probe.py`
+- `tests/test_sp2l_mt5_read_only_active_pending_probe.py`
+
+The utility is bounded to three samples, three seconds apart; verifies an already-running terminal, exact terminal path, OtetGroup-MT5 server and demo mode; selects exactly one active BUY_LIMIT matching XAUUSD.ecn + magic 26092301; distinguishes None/empty/rows; captures last_error immediately; checks active status before/after; and performs one further history query if the ticket naturally disappears between those checks. It writes a unique JSON artifact plus SHA-256 sidecar without overwriting existing evidence.
+
+Static review found no order-send, cancel, modify, or close API calls in the utility or its tests. The utility has not yet been run against MT5. The synthetic tests use a fake API only and remain pending local execution.
+
+Latest docs commit before this status update: `f2f8c45ed3bced4c1e2813973c061dbe347edbdc`.
+No active runner, observer, terminal configuration, order, or position was modified.
