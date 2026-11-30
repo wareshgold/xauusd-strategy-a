@@ -199,3 +199,25 @@ Test-first commit: `99c053b51bb87f6117b77a126d7e7a2d5c806859`
 Added `tests/test_sp2l_active_order_snapshot.py`, specifying the poll-scoped snapshot contract without importing the runner or initializing MT5. It covers successful filtering, successful-empty versus unavailable, exception path, one-shot consumption, and stale-snapshot reset. The tests reference the not-yet-created helper module and are intentionally expected to fail at collection until the helper is implemented. No caller or collector code was changed in this checkpoint.
 
 Next: implement the small poll-scoped snapshot helper in the research branch, then add caller-wiring tests around the wrapper's reset/publish/consume sequence before connecting it to the V3.1 callback. No MT5 runtime validation or production deployment is implied.
+
+
+## Poll-scoped caller propagation implementation — research branch only (2026-11-30)
+
+Implemented the explicit same-poll handoff in three parts:
+
+- `scripts/sp2l_active_order_snapshot.py` adds a small MT5-independent holder:
+  - `begin_poll()` clears prior data and sets availability to unavailable;
+  - `publish(...)` filters positive tickets by symbol, magic, and BUY_LIMIT/SELL_LIMIT; `None` remains unavailable while an empty iterable becomes an available empty set;
+  - `consume()` returns a copy once and resets to unavailable.
+- `scripts/run_sp2l_v3_1_xauusd_forward_test.py` now resets the holder at the start of every pending-lifecycle callback, publishes only after a non-None successful active-orders query, consumes before the symbol-lifecycle early return, and passes the consumed value as `active_order_ids` to the collector.
+- Added structural caller-wiring tests in `tests/test_sp2l_active_order_snapshot_caller.py`. The tests parse the runner source instead of importing it, so they do not initialize MT5 or execute the runner.
+
+Commits:
+- Snapshot helper: `a4744070b4e970064705c5ff86e5b2d5b56415e9`
+- V3.1 caller wiring: `aef7033d6a37cd8767883270df1269c58f23ed55`
+- Caller structural tests: `8575a4d2083a44967bc2c97953234a2c37c14b36`
+
+The helper contract tests and structural caller tests have **not yet been executed locally**. No test pass is claimed. Next gate is a local isolated run of:
+`python -m pytest -q tests/test_sp2l_active_order_snapshot.py tests/test_sp2l_active_order_snapshot_caller.py tests/test_sp2l_tracked_deal_history.py`
+
+Expected coverage: success/filtering, successful-empty versus unavailable, exception path, None path, one-shot consumption, stale-poll reset, actual V3.1 callback reset/publish/consume wiring, collector receives the consumed same-poll IDs. The collector remains fail-fast. No MT5 integration test, root-cause confirmation, production deployment, or live-runner modification is implied.
