@@ -112,22 +112,43 @@ def _history_sample(mt5: Any, ticket: int) -> dict[str, Any]:
 
 
 def _verify_existing_terminal(mt5: Any) -> dict[str, Any]:
-    # Refuse to initialize unless a terminal process already exists. This
-    # avoids intentionally launching a new terminal from this research tool.
+    # Verify the exact terminal executable is already running before attaching.
+    # This avoids attaching to or launching a different/default terminal.
+    expected_exe = os.path.join(EXPECTED_TERMINAL_DIR, "terminal64.exe")
     try:
-        tasklist = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq terminal64.exe", "/FO", "CSV", "/NH"],
+        process_check = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\" "
+                "| Select-Object -ExpandProperty ExecutablePath",
+            ],
             check=False,
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=15,
         )
     except Exception as exc:
-        raise ProbeAbort(f"Could not verify existing terminal process: {type(exc).__name__}") from exc
-    if tasklist.returncode != 0 or "terminal64.exe" not in tasklist.stdout.lower():
-        raise ProbeAbort("No already-running terminal64.exe process was confirmed")
+        raise ProbeAbort(
+            f"Could not verify exact terminal process path: {type(exc).__name__}"
+        ) from exc
+    if process_check.returncode != 0:
+        raise ProbeAbort("Could not inspect terminal process paths")
+    running_paths = {
+        os.path.normcase(os.path.normpath(line.strip()))
+        for line in process_check.stdout.splitlines()
+        if line.strip()
+    }
+    expected_normalized = os.path.normcase(os.path.normpath(expected_exe))
+    if expected_normalized not in running_paths:
+        raise ProbeAbort(
+            "The expected Otet terminal executable is not already running; "
+            "refusing to initialize or launch another terminal"
+        )
 
-    if not mt5.initialize():
+    if not mt5.initialize(path=expected_exe):
         raise ProbeAbort(f"MT5 initialize failed; last_error={_last_error(mt5)!r}")
 
     terminal = mt5.terminal_info()
