@@ -82,7 +82,7 @@ def test_probe_stays_read_only_and_samples_active_ticket_three_times(monkeypatch
 
     result = probe.run_probe(mt5)
 
-    assert result["account_demo"] if "account_demo" in result else result["environment"]["account_demo"]
+    assert result["environment"]["account_demo"] is True
     assert result["order_ticket"] == ACTIVE.ticket
     assert result["terminal_status"] == "ORDER_REMAINED_ACTIVE_THROUGH_SAMPLES"
     assert len(result["samples"]) == 3
