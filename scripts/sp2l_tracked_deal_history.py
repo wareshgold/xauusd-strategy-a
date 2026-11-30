@@ -57,20 +57,32 @@ def collect_tracked_deals(
     symbol,
     tracked_orders,
     tracked_positions,
+    active_order_ids,
     last_error=None,
 ):
-    """Collect only deals linked to the supplied runner-owned IDs.
+    """Collect deals linked to runner-owned IDs using a successful active snapshot.
 
-    Empty MT5 results are valid. Exceptions and None are query failures and
-    raise DealHistoryQueryError so callers can defer lifecycle reconciliation.
+    active_order_ids must be a set (possibly empty) from a successful same-poll
+    active-orders snapshot. None means that snapshot was unavailable and fails
+    closed before any history query. Tracked orders present in the snapshot are
+    deferred for this poll and remain eligible for history resolution later.
+
+    Empty MT5 history results are valid. Exceptions and None history results
+    remain query failures and raise DealHistoryQueryError.
     """
+    if active_order_ids is None:
+        raise DealHistoryQueryError(
+            "active_orders_snapshot", 0, "active orders snapshot unavailable"
+        )
+
     orders = {int(x) for x in tracked_orders if int(x) > 0}
     positions = {int(x) for x in tracked_positions if int(x) > 0}
+    active_orders = {int(x) for x in active_order_ids if int(x) > 0}
 
     # MT5's history_deals_get(ticket=...) expects a DEAL ticket. Resolve each
-    # tracked ORDER ticket first, then use its position identifier to retrieve
-    # the complete lifecycle, including the closing deal.
-    for order_id in sorted(orders):
+    # tracked ORDER ticket first, except IDs confirmed active in this poll.
+    # Those IDs stay tracked and can be resolved on a later successful poll.
+    for order_id in sorted(orders - active_orders):
         historical_orders = _history_result(
             history_orders_get,
             "history_orders_get",
