@@ -303,3 +303,16 @@ Static review found no order-send, cancel, modify, or close API calls in the uti
 
 Latest docs commit before this status update: `f2f8c45ed3bced4c1e2813973c061dbe347edbdc`.
 No active runner, observer, terminal configuration, order, or position was modified.
+
+
+## Read-only probe utility synthetic regression result — 2026-11-30
+
+User executed the new probe tests together with the prior targeted regression suite:
+
+- `TEST_EXIT=0`
+- `FINAL_HEAD=4688726aa65dfe9c1d531291bb9cc8170e74444b`
+- `DIRTY_COUNT=0`
+
+The user supplied the exit code and clean-tree summary, not the detailed pytest output; no exact test count is asserted. The probe tests use a fake MT5 interface and validate bounded sampling, read-only API call surface, result classification, natural active-order disappearance handling, and refusal to query when no unique qualifying BUY_LIMIT exists.
+
+This is synthetic test evidence only. The live MT5 probe remains unexecuted. No runner, terminal, order, or position was modified.
