@@ -61,3 +61,18 @@ Do not store account credentials or full account login in the report. Preserve t
 ## Gate after probe
 
 Review raw observations and environment metadata first. If results are inconclusive, design a second controlled read-only sample; do not change the collector based on an ambiguous observation. Any further code change remains on this research branch and requires synthetic regression plus local tests. No merge, deployment, or active-runner modification is authorized by this protocol.
+
+
+## Prepared bounded probe utility
+
+Implementation is available at `scripts/sp2l_mt5_read_only_active_pending_probe.py`. It:
+- refuses to proceed unless a `terminal64.exe` process is already present;
+- attaches without supplying a terminal path (it does not request launching a terminal), then verifies the exact configured terminal directory, `OtetGroup-MT5`, and demo trade mode;
+- requires exactly one active BUY_LIMIT matching `XAUUSD.ecn` + magic `26092301`;
+- takes at most three samples, three seconds apart, preserving `None`, empty, and row-return semantics and capturing `last_error()` immediately after each history call;
+- checks active status before and after each history query; if the ticket naturally disappears between those checks, it makes one additional history query after the disappearance;
+- writes a uniquely named JSON evidence file and SHA-256 sidecar under `research/collector_active_pending/probe_runs/` using exclusive file creation to avoid overwriting evidence.
+
+The utility contains no order placement, cancellation, modification, or close calls. It is not to be run unless the local worktree is clean and synchronized to the reviewed commit. Its output is research evidence and must be reviewed before any further code decision.
+
+Added synthetic tests at `tests/test_sp2l_mt5_read_only_active_pending_probe.py`. These tests use a fake MT5 interface and do not connect to a terminal. Local execution is pending.
