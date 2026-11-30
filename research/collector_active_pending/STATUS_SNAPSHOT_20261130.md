@@ -135,3 +135,18 @@ No source implementation, active Runner, Observer, MT5 state, trading configurat
 - Contract documentation commit: `3e0cbc2f99e6db66b8382f0ff516f7cc6fc3018a`.
 
 The tests are intentionally test-first and are expected to fail against the unchanged collector because it does not yet accept `active_order_ids`. No implementation code or V3.1 caller has been changed. A local test run is now needed to verify collection/syntax and capture the expected pre-implementation failure; after that, the fixture/API can be reviewed before a separate research-only implementation commit.
+
+
+## Collector implementation checkpoint — 2026-11-30
+
+Research-only implementation commit: `417bc1bf5b953958b7f2b4c530429833f3d791f0`
+
+Changed file: `scripts/sp2l_tracked_deal_history.py`
+
+- Added required `active_order_ids` input.
+- `None` raises `DealHistoryQueryError(query="active_orders_snapshot", target=0, ...)` before any history query.
+- Positive tracked IDs present in a successfully supplied active snapshot are skipped for historical-order lookup during that poll.
+- Those IDs remain in the caller's tracked state and are eligible for lookup on a later poll when absent from the next successful snapshot.
+- Other historical order and position-deal query failure semantics remain fail-fast; no partial-result behavior was added.
+
+The implementation was verified by fetching the committed source from GitHub. The V3.1 wrapper has **not** been updated and currently does not supply `active_order_ids`; this research commit is therefore not a deployable/runtime-ready change. Before considering a caller update, inspect the exact active snapshot acquisition and failure path, verify symbol+magic ownership filtering, then run the isolated 10-test file locally. No MT5 integration result is available yet. No active Runner, Observer, account, MT5 state, canonical strategy rule, or production branch was changed.
