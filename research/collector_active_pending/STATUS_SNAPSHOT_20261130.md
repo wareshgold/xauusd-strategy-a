@@ -1,0 +1,89 @@
+# SP2L Deal-History Collector — Research Snapshot
+Date: 2026-11-30
+Status: investigation in progress; research-only
+
+## Scope and safety boundary
+
+- Repository: `wareshgold/xauusd-strategy-a`
+- Snapshot base commit: `11c080df1c935285ee96b8ecd688e073f61a8746`
+- Research branch: `research/deal-history-active-pending-20261130`
+- Local research worktree: `F:\\Mirzaei\\Private\\1\\_sp2l_deal_history_active_pending_research_20261130`
+- Local research worktree was clean at the time of the source audit.
+- Active V3.1 Runner, Observer, live/demo configuration, canonical strategy rules, and evidence files were not modified.
+- No merge or production change is authorized by this snapshot.
+
+## Current finding
+
+The V3.1 callback sequence is:
+
+1. `enforce_pending_order_expiry`
+2. `monitor_pending_order_lifecycle`
+3. `monitor_position_lifecycle`
+4. `monitor_symbol_lifecycle`
+
+The pending-lifecycle callback obtains an active MT5 order snapshot and adds owned active limit-order tickets to `state["orders"]`. The symbol-lifecycle callback then passes those tracked order IDs to `collect_tracked_deals`. The collector currently calls `history_orders_get(ticket=order_id)` for every tracked order ID, without receiving an active-orders snapshot or active-order ID set.
+
+This confirms that a still-active pending order can reach the history-order lookup in the same runner loop. It does **not** establish why MT5 returned `None` for the observed query.
+
+## Observed MT5 incident
+
+On 2026-11-30, order `66964509` was successfully placed and observed as an active pending order. The collector then logged:
+
+- Query: `history_orders_get(ticket=66964509)`
+- Result: MT5 returned `None`
+- MT5 last_error: `(-2, 'Terminal: Invalid params')`
+
+A later read-only probe successfully retrieved that same order from history. The sequence is consistent with a possible active-vs-history timing/availability issue, but this remains a hypothesis. No conclusion is made about MT5 API semantics for active pending orders returning `None` versus `[]`.
+
+## Collector behavior and reliability limitation
+
+Current collector behavior:
+
+- Normalizes tracked order and position IDs.
+- Resolves each tracked order through `history_orders_get(ticket=...)`.
+- Adds linked positive `position_id` values.
+- Queries `history_deals_get(position=...)`.
+- Filters by symbol and linked order/position, then returns sorted unique deals.
+- Treats `None`, missing query functions, and raised exceptions as `DealHistoryQueryError`; a valid empty list remains valid.
+
+The V3.1 caller catches `DealHistoryQueryError`, logs `MT5_DEAL_HISTORY_QUERY_FAILED`, saves state, and returns from that lifecycle pass. Consequently, one failing tracked order can defer reconciliation for all tracked IDs in that collector call. This fail-fast behavior is confirmed by source inspection and is distinct from the unresolved MT5 root cause.
+
+## Research work already completed
+
+- Audited `scripts/sp2l_tracked_deal_history.py`.
+- Audited the V3.1 pending-lifecycle and symbol-lifecycle wrappers.
+- Verified callback assignment and base-runner callback order.
+- Reviewed existing tests:
+  - `tests/test_sp2l_tracked_deal_history.py`
+  - `tests/test_sp2l_history_query_failure_log.py`
+  - `tests/test_sp2l_lifecycle_query_diagnostics.py`
+- Verified the local research worktree is clean at base commit `11c080df1c935285ee96b8ecd688e073f61a8746`.
+
+## Test status
+
+Baseline pytest has **not yet run**. At the last environment check, pytest was not installed in either the active Runner virtual environment or global Python 3.12. An isolated research-only test virtual environment was planned at:
+
+`C:\\Users\\Gilan Gloves\\AppData\\Local\\SP2L\\deal-history-pytest-venv`
+
+The test-environment setup and baseline result are pending user execution/output. Do not infer that tests pass.
+
+## Next research steps
+
+1. Complete isolated pytest setup and run the existing collector test file unchanged as a baseline.
+2. Agree on synthetic fixture/API expectations before changing collector production code.
+3. Cover at minimum:
+   - active pending order not yet available in history;
+   - pending-to-filled transition with history resolution;
+   - active and historical orders coexisting, ensuring completed lifecycles are not unnecessarily blocked;
+   - explicit and observable handling when one ticket query fails.
+4. Implement tests first in the isolated research worktree.
+5. Review test semantics and results before any implementation change.
+
+## Open questions — intentionally unresolved
+
+- Does the MT5 Python API return `None` or an empty sequence for `history_orders_get(ticket=...)` while the order remains active?
+- Is the observed `(-2, 'Terminal: Invalid params')` caused by querying an active pending ticket, transient terminal state, or another condition?
+- Should the collector receive active-order IDs/snapshot and skip/defer history resolution for those IDs?
+- Should per-ticket failures be isolated while preserving explicit fail-closed diagnostics for the failed ticket?
+
+No canonical SP2L geometry, P-Gap formula, AB=CD anchors/tolerance, fill semantics, or execution rules are defined or changed by this investigation.
