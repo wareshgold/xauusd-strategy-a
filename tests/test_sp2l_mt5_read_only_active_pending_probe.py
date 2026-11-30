@@ -67,7 +67,7 @@ def allow_existing_terminal(monkeypatch):
         "run",
         lambda *args, **kwargs: SimpleNamespace(
             returncode=0,
-            stdout='"terminal64.exe","1234","Console","1","10,000 K"',
+            stdout=probe.EXPECTED_TERMINAL_DIR + r"\\terminal64.exe",
         ),
     )
     monkeypatch.setattr(probe.time, "sleep", lambda _seconds: None)
