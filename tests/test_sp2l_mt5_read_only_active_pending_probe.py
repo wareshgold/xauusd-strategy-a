@@ -24,8 +24,11 @@ class FakeMT5:
         self.history_calls = []
         self.calls = []
 
-    def initialize(self):
+    def initialize(self, path=None):
         self.calls.append("initialize")
+        assert path == probe.os.path.join(
+            probe.EXPECTED_TERMINAL_DIR, "terminal64.exe"
+        )
         return True
 
     def terminal_info(self):
