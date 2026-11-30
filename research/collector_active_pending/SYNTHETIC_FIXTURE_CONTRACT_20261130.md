@@ -96,3 +96,14 @@ Do not implement Option B unless all callers can safely consume and persist part
 - No changes to canonical SP2L geometry, P-Gap, AB=CD, fill semantics, or execution rules.
 - No merge to the production/default branch.
 - No claim that the active-pending timing hypothesis is confirmed.
+
+
+## Caller-audit outcome — 2026-11-30
+
+The V3.1 wrapper contains one direct runtime caller of this collector. It processes deals in `(time, ticket)` order and deliberately stops after a Telegram delivery failure to preserve OPENED-to-CLOSED delivery ordering. A partial result cannot establish that an unresolved position does not contain an earlier lifecycle event. The current caller has no watermark or reorder buffer to make partial-subset delivery safe.
+
+**Current recommendation: retain Option A (fail-fast) for lifecycle processing. Do not adopt Option B partial-result processing in the current caller.** See `CALLER_AUDIT_20261130.md` for the source-level call graph and reasoning.
+
+The next synthetic API candidate is to pass an explicit, successfully obtained active-order snapshot/ID set to the collector. IDs confirmed active in that same poll would be deferred from historical-order lookup; they remain tracked for resolution on a later poll. A failed or unavailable active snapshot must never be treated as an empty active set. This is a candidate for tests only, not an implementation decision or confirmed MT5 API semantic.
+
+Required added coverage: active ID deferred; later transition to history; mixed active/historical IDs; unavailable active snapshot; non-active query failure remains fail-fast; position-deal `None` remains a failure. No runtime or strategy behavior is changed by this contract update.
