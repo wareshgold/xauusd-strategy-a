@@ -391,17 +391,19 @@ def _retry_deal_notification_outbox(state, symbol):
             continue
         ticket = int(item["deal"])
         lifecycle_event = item.get("lifecycle_event")
-        if lifecycle_event and not _deal_lifecycle_event_is_logged(ticket):
-            recovered_event = dict(lifecycle_event)
-            recovered_event["telegram"] = {
-                "success": False,
-                "detail": "RECOVERED_FROM_DURABLE_OUTBOX",
-            }
-            runner.log_event(recovered_event)
         result = runner.gateway.send_telegram_message(
             item["message"], parse_mode="HTML"
         )
-        if not bool(getattr(result, "success", False)):
+        delivered = bool(getattr(result, "success", False))
+        if lifecycle_event and not _deal_lifecycle_event_is_logged(ticket):
+            recovered_event = dict(lifecycle_event)
+            recovered_event["telegram"] = {
+                "success": delivered,
+                "detail": getattr(result, "detail", None),
+                "recovered_from_durable_outbox": True,
+            }
+            runner.log_event(recovered_event)
+        if not delivered:
             # Keep this item and all later notifications queued. This preserves
             # chronological OPENED -> CLOSED delivery across process restarts.
             return False
