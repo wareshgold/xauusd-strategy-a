@@ -15,6 +15,8 @@ This outbox addresses a narrower delivery gap: a deal already observed by the ru
 - A failed retry remains queued and blocks later lifecycle notifications, preserving OPENED-before-CLOSED ordering.
 - Telegram transport exceptions are converted into retryable failures; the runner keeps the item queued and continues its management loop instead of unwinding on the send exception.
 - A successful send is removed from the outbox only after the Telegram client reports success; a separate delivery event records recovery completion.
+- The append-only event journal, not the in-memory `deal_events` set, is authoritative for whether the lifecycle audit record exists. If an event-journal write fails after a send attempt, the durable outbox remains and a later retry repairs the missing audit record. Because the first send may already have been accepted by Telegram, this recovery can produce a duplicate notification; delivery remains at-least-once.
+- If State persistence fails after the lifecycle event is journaled and the outbox item is durably removed, the in-memory deal marker is already updated. The runner fails closed on the persistence exception; a later poll in the same process does not resend the completed deal.
 - The outbox is independent of the fresh research State and does not restore candidate, signal, order, position, or strategy state.
 - Corrupt or unsupported outbox data fails closed; it is not silently discarded.
 
@@ -38,7 +40,9 @@ function also has a mocked integration harness in
 `scripts/test_sp2l_v31_deal_lifecycle_integration.py`. That harness compiles
 the lifecycle function from the runner source and injects mocked MT5 history
 queries and a mocked Telegram gateway; it does not import/connect to a live
-MT5 terminal or send Telegram messages.
+MT5 terminal or send Telegram messages. Fault-injection cases cover a
+lifecycle event-journal write failure and a State-save failure after delivery,
+including recovery and duplicate-delivery boundaries.
 
 Run both focused suites from the repository's `scripts` directory:
 
