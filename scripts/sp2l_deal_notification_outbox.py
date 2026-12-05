@@ -1,0 +1,135 @@
+"""Durable, at-least-once outbox for V3.1 deal Telegram notifications.
+
+Only already-observed, runner-owned deal notifications are persisted here.
+This does not restore trading state or broaden broker-history eligibility.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+
+class DealNotificationOutbox:
+    SCHEMA_VERSION = 1
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self._pending: dict[str, dict[str, Any]] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if not self.path.exists():
+            self._pending = {}
+            return
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"deal notification outbox is unreadable: {self.path}"
+            ) from exc
+        if not isinstance(payload, dict) or payload.get("schema_version") != self.SCHEMA_VERSION:
+            raise RuntimeError("deal notification outbox schema is invalid")
+        pending = payload.get("pending")
+        if not isinstance(pending, dict):
+            raise RuntimeError("deal notification outbox pending map is invalid")
+
+        normalized: dict[str, dict[str, Any]] = {}
+        for raw_ticket, raw_item in pending.items():
+            try:
+                ticket = int(raw_ticket)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("deal notification outbox contains an invalid ticket") from exc
+            if ticket <= 0 or not isinstance(raw_item, dict):
+                raise RuntimeError("deal notification outbox contains an invalid item")
+            message = raw_item.get("message")
+            symbol = raw_item.get("symbol")
+            if not isinstance(message, str) or not message or not isinstance(symbol, str) or not symbol:
+                raise RuntimeError(f"deal notification outbox item {ticket} is incomplete")
+            try:
+                deal_time = int(raw_item.get("deal_time", 0) or 0)
+                order = int(raw_item.get("order", 0) or 0)
+                position = int(raw_item.get("position", 0) or 0)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(f"deal notification outbox item {ticket} has invalid metadata") from exc
+            normalized[str(ticket)] = {
+                "deal": ticket,
+                "symbol": symbol,
+                "deal_time": deal_time,
+                "order": order,
+                "position": position,
+                "message": message,
+            }
+        self._pending = normalized
+
+    def _persist(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"schema_version": self.SCHEMA_VERSION, "pending": self._pending}
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", newline="\n",
+                dir=str(self.path.parent), prefix=f"{self.path.name}.",
+                suffix=".tmp", delete=False,
+            ) as handle:
+                temp_path = Path(handle.name)
+                json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(str(temp_path), str(self.path))
+        except Exception:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+
+    def enqueue(
+        self, ticket: int, *, message: str, symbol: str,
+        deal_time: int, order: int, position: int,
+    ) -> bool:
+        key = str(int(ticket))
+        if int(ticket) <= 0:
+            raise ValueError("deal ticket must be positive")
+        if not isinstance(message, str) or not message:
+            raise ValueError("deal notification message must be non-empty")
+        if not isinstance(symbol, str) or not symbol:
+            raise ValueError("deal notification symbol must be non-empty")
+        if key in self._pending:
+            return False
+        self._pending[key] = {
+            "deal": int(ticket), "symbol": symbol,
+            "deal_time": int(deal_time or 0), "order": int(order or 0),
+            "position": int(position or 0), "message": message,
+        }
+        try:
+            self._persist()
+        except Exception:
+            self._pending.pop(key, None)
+            raise
+        return True
+
+    def pending_items(self) -> list[dict[str, Any]]:
+        return sorted(
+            (dict(item) for item in self._pending.values()),
+            key=lambda item: (int(item["deal_time"]), int(item["deal"])),
+        )
+
+    def mark_delivered(self, ticket: int) -> bool:
+        key = str(int(ticket))
+        item = self._pending.pop(key, None)
+        if item is None:
+            return False
+        try:
+            self._persist()
+        except Exception:
+            self._pending[key] = item
+            raise
+        return True
+
+    def __len__(self) -> int:
+        return len(self._pending)
