@@ -172,15 +172,21 @@ def enqueue_and_deliver_notification(
     save_state,
     state: dict[str, Any],
     version: str,
+    event_exists=None,
 ) -> bool:
     """Run the production path for one newly observed deal notification."""
     outbox.enqueue(
         ticket, message=message, symbol=symbol, deal_time=deal_time,
         order=order, position=position, lifecycle_event=lifecycle_event,
     )
+    # The durable journal is authoritative. In-memory observation can outlive
+    # a failed journal append, so use it when the caller provides a lookup.
+    should_log_event = bool(first_observation)
+    if event_exists is not None:
+        should_log_event = not event_exists(int(ticket))
     result = _attempt_notification_send(send_message, message)
     delivered = bool(getattr(result, "success", False))
-    if first_observation:
+    if should_log_event:
         observed_event = dict(lifecycle_event)
         observed_event["telegram"] = {
             "success": delivered, "detail": getattr(result, "detail", None)
