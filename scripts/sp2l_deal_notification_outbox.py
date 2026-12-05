@@ -144,6 +144,51 @@ class DealNotificationOutbox:
 
 
 
+def enqueue_and_deliver_notification(
+    outbox: DealNotificationOutbox,
+    ticket: int,
+    *,
+    message: str,
+    symbol: str,
+    deal_time: int,
+    order: int,
+    position: int,
+    lifecycle_event: dict[str, Any],
+    first_observation: bool,
+    send_message,
+    log_event,
+    save_state,
+    state: dict[str, Any],
+    version: str,
+) -> bool:
+    """Run the production path for one newly observed deal notification."""
+    outbox.enqueue(
+        ticket, message=message, symbol=symbol, deal_time=deal_time,
+        order=order, position=position, lifecycle_event=lifecycle_event,
+    )
+    result = send_message(message)
+    delivered = bool(getattr(result, "success", False))
+    if first_observation:
+        observed_event = dict(lifecycle_event)
+        observed_event["telegram"] = {
+            "success": delivered, "detail": getattr(result, "detail", None)
+        }
+        log_event(observed_event)
+    if delivered:
+        # A failed local delete can cause a duplicate on restart: at-least-once.
+        outbox.mark_delivered(ticket)
+        state.setdefault("deals", set()).add(int(ticket))
+        if not first_observation:
+            log_event({
+                "event": "TELEGRAM_DEAL_NOTIFICATION_DELIVERED",
+                "version": version, "symbol": str(symbol),
+                "deal": int(ticket), "position": int(position),
+                "canonical": False,
+            })
+    save_state(state)
+    return delivered
+
+
 def lifecycle_event_is_logged(events_path: str | Path, ticket: int) -> bool:
     """Return whether the append-only journal already contains this deal event."""
     path = Path(events_path)
