@@ -163,6 +163,30 @@ class DealNotificationOutboxTests(unittest.TestCase):
             self.assertEqual(state["deals"], set())
             self.assertFalse(logged[0]["telegram"]["success"])
 
+    def test_delivery_transaction_send_exception_keeps_item_and_records_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outbox.json"
+            outbox = DealNotificationOutbox(path)
+            state = {"deals": set()}
+            logged = []
+            saved = []
+            delivered = enqueue_and_deliver_notification(
+                outbox, 505, message="retry transport error", symbol="XAUUSD.ecn",
+                deal_time=104, order=605, position=705,
+                lifecycle_event={"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 505},
+                first_observation=True,
+                send_message=lambda message: (_ for _ in ()).throw(TimeoutError("timeout")),
+                log_event=logged.append,
+                save_state=lambda value: saved.append(set(value["deals"])),
+                state=state, version="TEST",
+            )
+            self.assertFalse(delivered)
+            self.assertEqual(DealNotificationOutbox(path).pending_items()[0]["deal"], 505)
+            self.assertEqual(state["deals"], set())
+            self.assertFalse(logged[0]["telegram"]["success"])
+            self.assertIn("TimeoutError: timeout", logged[0]["telegram"]["detail"])
+            self.assertEqual(saved, [set()])
+
     def test_delivery_transaction_keeps_item_when_outbox_delete_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "outbox.json"
@@ -204,14 +228,16 @@ class DealNotificationOutboxTests(unittest.TestCase):
                 504, message="retry after exception", symbol="XAUUSD.ecn",
                 deal_time=103, order=604, position=704,
             )
-            with self.assertRaises(TimeoutError):
-                retry_pending_notifications(
-                    outbox, symbol="XAUUSD.ecn",
-                    send_message=lambda message: (_ for _ in ()).throw(TimeoutError("timeout")),
-                    event_exists=lambda ticket: False,
-                    log_event=lambda event: None, save_state=lambda value: None,
-                    state={"deals": set()}, version="TEST",
-                )
+            state = {"deals": set()}
+            result = retry_pending_notifications(
+                outbox, symbol="XAUUSD.ecn",
+                send_message=lambda message: (_ for _ in ()).throw(TimeoutError("timeout")),
+                event_exists=lambda ticket: False,
+                log_event=lambda event: None, save_state=lambda value: None,
+                state=state, version="TEST",
+            )
+            self.assertFalse(result)
+            self.assertEqual(state["deals"], set())
             self.assertEqual(DealNotificationOutbox(path).pending_items()[0]["deal"], 504)
 
     def test_runner_wires_retry_before_history_and_uses_delivery_transaction(self):
