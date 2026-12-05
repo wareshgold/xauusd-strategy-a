@@ -47,7 +47,10 @@ def _load_actual_lifecycle_function(namespace):
 
 
 class V31DealLifecycleIntegrationTests(unittest.TestCase):
-    def _harness(self, deals, send_results, *, history_orders_result=None):
+    def _harness(
+        self, deals, send_results, *, history_orders_result=None,
+        fail_lifecycle_log_once=False, fail_state_save_once=False,
+    ):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -57,6 +60,10 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
         call_order = []
         logged = []
         saved = []
+        faults = {
+            "lifecycle_log": bool(fail_lifecycle_log_once),
+            "state_save": bool(fail_state_save_once),
+        }
         send_results = list(send_results)
 
         def send_telegram(message, parse_mode=None):
@@ -69,11 +76,17 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
         gateway = SimpleNamespace(send_telegram_message=send_telegram)
 
         def log_event(event):
+            if event.get("event") == "TELEGRAM_DEAL_LIFECYCLE" and faults["lifecycle_log"]:
+                faults["lifecycle_log"] = False
+                raise OSError("simulated event journal write failure")
             logged.append(dict(event))
             with events_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(event, sort_keys=True) + "\n")
 
         def save_state(state):
+            if faults["state_save"]:
+                faults["state_save"] = False
+                raise OSError("simulated state save failure")
             saved.append(set(state.get("deals", set())))
 
         order = SimpleNamespace(
@@ -97,6 +110,7 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
             last_error=lambda: (0, "ok"),
         )
         runner = SimpleNamespace(
+            EVENTS=events_path,
             gateway=gateway,
             save_state=save_state,
             log_event=log_event,
@@ -149,6 +163,7 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
         return {
             "temp": temp, "outbox": outbox, "sent": sent_messages,
             "calls": call_order, "logged": logged, "saved": saved,
+            "faults": faults, "events_path": events_path,
             "state": state, "lifecycle": lifecycle,
         }
 
@@ -219,6 +234,51 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(h["calls"][0], "retry_outbox")
         self.assertLess(h["calls"].index("retry_outbox"), h["calls"].index("history_orders"))
+
+    def test_event_journal_failure_is_repaired_from_durable_outbox(self):
+        deal = self._deal(9004, entry=0)
+        h = self._harness([deal], [True, True], fail_lifecycle_log_once=True)
+        config = {"symbol": "XAUUSD.ecn", "magic": 26092301, "pip_size": 0.1}
+
+        with self.assertRaisesRegex(OSError, "event journal write failure"):
+            h["lifecycle"](config, h["state"])
+
+        self.assertEqual(len(h["outbox"]), 1)
+        self.assertEqual(h["state"]["deals"], set())
+        self.assertFalse(lifecycle_event_is_logged(h["events_path"], 9004))
+
+        # Retry uses the durable payload and consults the journal, rather than
+        # trusting the in-memory deal_events claim made before the failed append.
+        h["lifecycle"](config, h["state"])
+
+        self.assertEqual(len(h["outbox"]), 0)
+        self.assertEqual(h["state"]["deals"], {9004})
+        self.assertEqual(len(h["sent"]), 2)  # at-least-once after uncertain send
+        lifecycle_events = [
+            event for event in h["logged"]
+            if event.get("event") == "TELEGRAM_DEAL_LIFECYCLE"
+        ]
+        self.assertEqual(len(lifecycle_events), 1)
+        self.assertTrue(lifecycle_events[0]["telegram"]["success"])
+        self.assertTrue(lifecycle_events[0]["telegram"]["recovered_from_durable_outbox"])
+
+    def test_state_save_failure_after_delivery_keeps_audited_completion(self):
+        deal = self._deal(9005, entry=0)
+        h = self._harness([deal], [True], fail_state_save_once=True)
+        config = {"symbol": "XAUUSD.ecn", "magic": 26092301, "pip_size": 0.1}
+
+        with self.assertRaisesRegex(OSError, "state save failure"):
+            h["lifecycle"](config, h["state"])
+
+        self.assertEqual(len(h["outbox"]), 0)
+        self.assertEqual(h["state"]["deals"], {9005})
+        self.assertTrue(lifecycle_event_is_logged(h["events_path"], 9005))
+
+        # The deal is already marked in memory and its durable audit exists;
+        # the next poll must not resend the completed notification.
+        h["lifecycle"](config, h["state"])
+        self.assertEqual(len(h["sent"]), 1)
+        self.assertEqual(len(h["outbox"]), 0)
 
     def test_mt5_history_none_defers_without_sending(self):
         deal = self._deal(9003, entry=0)
