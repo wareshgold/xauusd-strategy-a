@@ -89,10 +89,10 @@ class DealNotificationOutboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "events.jsonl"
             path.write_text(
-                "{not-json}\\n"
-                + json.dumps({"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": "bad"}) + "\\n"
-                + json.dumps({"event": "OTHER_EVENT", "deal": 101}) + "\\n"
-                + json.dumps({"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 101}) + "\\n",
+                "{not-json}\n"
+                + json.dumps({"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": "bad"}) + "\n"
+                + json.dumps({"event": "OTHER_EVENT", "deal": 101}) + "\n"
+                + json.dumps({"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 101}) + "\n",
                 encoding="utf-8",
             )
             self.assertTrue(lifecycle_event_is_logged(path, 101))
