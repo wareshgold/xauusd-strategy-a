@@ -22,6 +22,24 @@ class DealNotificationOutboxTests(unittest.TestCase):
             self.assertEqual(len(reloaded), 1)
             self.assertEqual(reloaded.pending_items()[0]["message"], "<b>Deal 64045947</b>")
 
+    def test_lifecycle_event_payload_survives_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outbox.json"
+            event = {
+                "event": "TELEGRAM_DEAL_LIFECYCLE",
+                "deal": 101,
+                "symbol": "XAUUSD.ecn",
+                "telegram": {"success": False, "detail": "PENDING_DURABLE_OUTBOX"},
+            }
+            first = DealNotificationOutbox(path)
+            first.enqueue(
+                101, message="message", symbol="XAUUSD.ecn",
+                deal_time=10, order=201, position=301,
+                lifecycle_event=event,
+            )
+            reloaded = DealNotificationOutbox(path)
+            self.assertEqual(reloaded.pending_items()[0]["lifecycle_event"], event)
+
     def test_duplicate_enqueue_does_not_replace_original_message(self):
         with tempfile.TemporaryDirectory() as directory:
             outbox = DealNotificationOutbox(Path(directory) / "outbox.json")
