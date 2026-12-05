@@ -10,7 +10,7 @@ This outbox addresses a narrower delivery gap: a deal already observed by the ru
 
 - A notification is written to a dedicated JSON outbox before the Telegram send is attempted.
 - The outbox stores the exact rendered message, the lifecycle audit payload, and the deal ticket, symbol, deal time, order, and position identifiers.
-- On retry, if the append-only event journal does not yet contain that deal's `TELEGRAM_DEAL_LIFECYCLE` event, recovery writes the stored audit payload before attempting Telegram again. This repairs a crash between durable enqueue and lifecycle-event logging.
+- On retry, if the append-only event journal does not yet contain that deal's `TELEGRAM_DEAL_LIFECYCLE` event, recovery writes the stored audit payload after the Telegram attempt, recording that attempt's actual success/failure result. This repairs a crash between durable enqueue and lifecycle-event logging without guessing the delivery outcome.
 - Pending items are retried in deal-time/ticket order before new lifecycle history is processed.
 - A failed retry remains queued and blocks later lifecycle notifications, preserving OPENED-before-CLOSED ordering.
 - A successful send is removed from the outbox only after the Telegram client reports success; a separate delivery event records recovery completion.
