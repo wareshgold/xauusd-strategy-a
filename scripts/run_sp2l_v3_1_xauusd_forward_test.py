@@ -335,6 +335,7 @@ from datetime import datetime, timezone
 from sp2l_deal_lifecycle_dedupe import claim_deal_lifecycle_event
 from sp2l_deal_notification_outbox import (
     DealNotificationOutbox,
+    enqueue_and_deliver_notification,
     lifecycle_event_is_logged,
     retry_pending_notifications,
 )
@@ -716,10 +717,11 @@ def _run_scoped_symbol_lifecycle(cfg_runtime, state):
             "commission":commission,"swap":swap,"net":profit+commission+swap,
             "telegram":{"success":False,"detail":"PENDING_DURABLE_OUTBOX"},
             "canonical":False}
-        # Persist both the exact message and its audit payload before Telegram.
-        # This lets restart recovery repair a journal gap after process failure.
-        outbox = _deal_notification_outbox()
-        outbox.enqueue(
+        # Exercise the same transaction used by the integration tests:
+        # durable enqueue -> Telegram attempt -> audit -> delivered marker/state.
+        first_observation = claim_deal_lifecycle_event(state, ticket)
+        delivered = enqueue_and_deliver_notification(
+            _deal_notification_outbox(),
             ticket,
             message=message,
             symbol=symbol,
@@ -727,31 +729,17 @@ def _run_scoped_symbol_lifecycle(cfg_runtime, state):
             order=order,
             position=position,
             lifecycle_event=lifecycle_event,
+            first_observation=first_observation,
+            send_message=lambda text: runner.gateway.send_telegram_message(
+                text, parse_mode="HTML"
+            ),
+            log_event=runner.log_event,
+            save_state=runner.save_state,
+            state=state,
+            version=cfg.VERSION,
         )
-        first_observation = claim_deal_lifecycle_event(state, ticket)
-        tg=runner.gateway.send_telegram_message(message, parse_mode="HTML")
-        delivered=bool(getattr(tg,"success",False))
-        if first_observation:
-            observed_event = dict(lifecycle_event)
-            observed_event["telegram"] = {
-                "success":delivered,"detail":getattr(tg,"detail",None)
-            }
-            runner.log_event(observed_event)
-        if delivered:
-            # Remove only after Telegram reports success. If this local write
-            # fails, the retained item may be resent; delivery is at-least-once.
-            outbox.mark_delivered(ticket)
-            state["deals"].add(ticket)
-            if not first_observation:
-                runner.log_event({
-                    "event":"TELEGRAM_DEAL_NOTIFICATION_DELIVERED",
-                    "version":cfg.VERSION,"symbol":symbol,"deal":ticket,
-                    "position":position,"canonical":False})
-            runner.save_state(state)
-        else:
-            # Preserve chronological OPENED -> CLOSED delivery and retry failed sends.
-            # The observation event is already de-duplicated in deal_events.
-            runner.save_state(state)
+        if not delivered:
+            # Preserve chronological OPENED -> CLOSED delivery on failure.
             break
 
 runner.enforce_pending_order_expiry=_run_scoped_pending
