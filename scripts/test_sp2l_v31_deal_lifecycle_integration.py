@@ -281,6 +281,108 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(len(h["sent"]), 1)
         self.assertEqual(len(h["outbox"]), 0)
 
+    def test_opened_then_closed_deals_are_delivered_in_chronological_order(self):
+        now = int(time.time())
+        opened = self._deal(9101, entry=0, deal_time=now)
+        closed = self._deal(9102, entry=1, deal_time=now + 1)
+        # Deliberately return the close first: collection must sort by broker
+        # deal time before the notification loop processes lifecycle events.
+        h = self._harness([closed, opened], [True, True])
+
+        h["lifecycle"](
+            {"symbol": "XAUUSD.ecn", "magic": 26092301, "pip_size": 0.1},
+            h["state"],
+        )
+
+        self.assertEqual(
+            h["sent"],
+            [
+                ("deal=9101;symbol=XAUUSD.ecn", "HTML"),
+                ("deal=9102;symbol=XAUUSD.ecn", "HTML"),
+            ],
+        )
+        self.assertEqual(h["state"]["deals"], {9101, 9102})
+        self.assertEqual(len(h["outbox"]), 0)
+        lifecycle_events = [
+            event for event in h["logged"]
+            if event.get("event") == "TELEGRAM_DEAL_LIFECYCLE"
+        ]
+        self.assertEqual(
+            [(event["deal"], event["entry"]) for event in lifecycle_events],
+            [(9101, 0), (9102, 1)],
+        )
+
+    def test_durable_outbox_recovers_after_simulated_process_restart(self):
+        deal = self._deal(9103, entry=0)
+        h = self._harness([deal], [False])
+        config = {"symbol": "XAUUSD.ecn", "magic": 26092301, "pip_size": 0.1}
+
+        # Process A observes the broker deal, but Telegram delivery fails.
+        h["lifecycle"](config, h["state"])
+        self.assertEqual(len(h["outbox"]), 1)
+        self.assertEqual(h["state"]["deals"], set())
+
+        # Process B starts with fresh in-memory State and reloads only the
+        # durable notification outbox from the same isolated test directory.
+        restarted_outbox = DealNotificationOutbox(h["outbox"].path)
+        restarted_state = {"deals": set()}
+        retry_sent = []
+
+        def log_after_restart(event):
+            h["logged"].append(dict(event))
+            with h["events_path"].open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event, sort_keys=True) + "\\n")
+
+        def save_after_restart(state):
+            h["saved"].append(set(state.get("deals", set())))
+
+        result = retry_pending_notifications(
+            restarted_outbox,
+            symbol="XAUUSD.ecn",
+            send_message=lambda message: (
+                retry_sent.append(message)
+                or SimpleNamespace(success=True, detail="accepted-after-restart")
+            ),
+            event_exists=lambda ticket: lifecycle_event_is_logged(
+                h["events_path"], ticket
+            ),
+            log_event=log_after_restart,
+            save_state=save_after_restart,
+            state=restarted_state,
+            version="V31-INTEGRATION-TEST",
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(retry_sent, ["deal=9103;symbol=XAUUSD.ecn"])
+        self.assertEqual(restarted_state["deals"], {9103})
+        self.assertEqual(len(restarted_outbox), 0)
+        self.assertEqual(
+            len([
+                event for event in h["logged"]
+                if event.get("event") == "TELEGRAM_DEAL_LIFECYCLE"
+                and event.get("deal") == 9103
+            ]),
+            1,
+        )
+
+        # A further poll after successful recovery is idempotent: no resend,
+        # no second lifecycle audit, and no state regression.
+        second_result = retry_pending_notifications(
+            restarted_outbox,
+            symbol="XAUUSD.ecn",
+            send_message=lambda message: self.fail("delivered item was resent"),
+            event_exists=lambda ticket: lifecycle_event_is_logged(
+                h["events_path"], ticket
+            ),
+            log_event=log_after_restart,
+            save_state=save_after_restart,
+            state=restarted_state,
+            version="V31-INTEGRATION-TEST",
+        )
+        self.assertTrue(second_result)
+        self.assertEqual(restarted_state["deals"], {9103})
+        self.assertEqual(len(restarted_outbox), 0)
+
     def test_mt5_history_none_defers_without_sending(self):
         deal = self._deal(9003, entry=0)
         h = self._harness([deal], [True], history_orders_result=None)
