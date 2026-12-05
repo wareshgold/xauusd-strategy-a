@@ -13,7 +13,7 @@ from typing import Any
 
 
 class DealNotificationOutbox:
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -54,6 +54,9 @@ class DealNotificationOutbox:
                 position = int(raw_item.get("position", 0) or 0)
             except (TypeError, ValueError) as exc:
                 raise RuntimeError(f"deal notification outbox item {ticket} has invalid metadata") from exc
+            lifecycle_event = raw_item.get("lifecycle_event")
+            if lifecycle_event is not None and not isinstance(lifecycle_event, dict):
+                raise RuntimeError(f"deal notification outbox item {ticket} has invalid lifecycle event")
             normalized[str(ticket)] = {
                 "deal": ticket,
                 "symbol": symbol,
@@ -61,6 +64,7 @@ class DealNotificationOutbox:
                 "order": order,
                 "position": position,
                 "message": message,
+                "lifecycle_event": lifecycle_event,
             }
         self._pending = normalized
 
@@ -91,6 +95,7 @@ class DealNotificationOutbox:
     def enqueue(
         self, ticket: int, *, message: str, symbol: str,
         deal_time: int, order: int, position: int,
+        lifecycle_event: dict[str, Any] | None = None,
     ) -> bool:
         key = str(int(ticket))
         if int(ticket) <= 0:
@@ -99,12 +104,15 @@ class DealNotificationOutbox:
             raise ValueError("deal notification message must be non-empty")
         if not isinstance(symbol, str) or not symbol:
             raise ValueError("deal notification symbol must be non-empty")
+        if lifecycle_event is not None and not isinstance(lifecycle_event, dict):
+            raise ValueError("lifecycle_event must be a dictionary or None")
         if key in self._pending:
             return False
         self._pending[key] = {
             "deal": int(ticket), "symbol": symbol,
             "deal_time": int(deal_time or 0), "order": int(order or 0),
             "position": int(position or 0), "message": message,
+            "lifecycle_event": lifecycle_event,
         }
         try:
             self._persist()
