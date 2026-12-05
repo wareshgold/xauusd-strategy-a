@@ -9,6 +9,7 @@ from pathlib import Path
 from sp2l_deal_notification_outbox import (
     DealNotificationOutbox,
     lifecycle_event_is_logged,
+    retry_pending_notifications,
 )
 
 
@@ -102,6 +103,82 @@ class DealNotificationOutboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "missing.jsonl"
             self.assertFalse(lifecycle_event_is_logged(path, 101))
+
+    def test_retry_success_repairs_audit_and_marks_delivered(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = DealNotificationOutbox(Path(directory) / "outbox.json")
+            audit = {
+                "event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 101,
+                "symbol": "XAUUSD.ecn",
+            }
+            outbox.enqueue(
+                101, message="message", symbol="XAUUSD.ecn",
+                deal_time=10, order=201, position=301,
+                lifecycle_event=audit,
+            )
+            state = {"deals": set()}
+            logged = []
+            saved = []
+            result = retry_pending_notifications(
+                outbox, symbol="XAUUSD.ecn",
+                send_message=lambda message: type("Result", (), {"success": True, "detail": "ok"})(),
+                event_exists=lambda ticket: False,
+                log_event=logged.append, save_state=lambda value: saved.append(dict(value)),
+                state=state, version="TEST",
+            )
+            self.assertTrue(result)
+            self.assertEqual(len(outbox), 0)
+            self.assertEqual(state["deals"], {101})
+            self.assertEqual(logged[0]["event"], "TELEGRAM_DEAL_LIFECYCLE")
+            self.assertTrue(logged[0]["telegram"]["success"])
+            self.assertEqual(logged[1]["event"], "TELEGRAM_DEAL_NOTIFICATION_DELIVERED")
+            self.assertEqual(len(saved), 1)
+
+    def test_retry_failure_keeps_item_and_stops_before_later_items(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = DealNotificationOutbox(Path(directory) / "outbox.json")
+            for ticket in (101, 102):
+                outbox.enqueue(
+                    ticket, message=str(ticket), symbol="XAUUSD.ecn",
+                    deal_time=ticket, order=201, position=301,
+                )
+            attempted = []
+            logged = []
+            state = {"deals": set()}
+            result = retry_pending_notifications(
+                outbox, symbol="XAUUSD.ecn",
+                send_message=lambda message: (
+                    attempted.append(message)
+                    or type("Result", (), {"success": False, "detail": "offline"})()
+                ),
+                event_exists=lambda ticket: True,
+                log_event=logged.append, save_state=lambda value: None,
+                state=state, version="TEST",
+            )
+            self.assertFalse(result)
+            self.assertEqual(attempted, ["101"])
+            self.assertEqual(len(outbox), 2)
+            self.assertEqual(state["deals"], set())
+            self.assertEqual(logged, [])
+
+    def test_retry_skips_other_symbols(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = DealNotificationOutbox(Path(directory) / "outbox.json")
+            outbox.enqueue(
+                101, message="other", symbol="EURUSD",
+                deal_time=10, order=201, position=301,
+            )
+            attempted = []
+            result = retry_pending_notifications(
+                outbox, symbol="XAUUSD.ecn",
+                send_message=lambda message: attempted.append(message),
+                event_exists=lambda ticket: False,
+                log_event=lambda event: None, save_state=lambda value: None,
+                state={"deals": set()}, version="TEST",
+            )
+            self.assertTrue(result)
+            self.assertEqual(attempted, [])
+            self.assertEqual(len(outbox), 1)
 
     def test_invalid_pending_item_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
