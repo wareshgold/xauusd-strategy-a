@@ -333,7 +333,10 @@ runner.monitor_position_lifecycle=trail_positions
 # are eligible for lifecycle reporting/cancellation.
 from datetime import datetime, timezone
 from sp2l_deal_lifecycle_dedupe import claim_deal_lifecycle_event
-from sp2l_deal_notification_outbox import DealNotificationOutbox
+from sp2l_deal_notification_outbox import (
+    DealNotificationOutbox,
+    lifecycle_event_is_logged,
+)
 from sp2l_v31_startup_recovery import recover_owned_broker_inventory
 from sp2l_v31_entry_guard import inspect_owned_exposure
 from sp2l_v31_startup_safety import (
@@ -361,28 +364,6 @@ def _deal_notification_outbox():
     return _DEAL_NOTIFICATION_OUTBOX
 
 
-def _deal_lifecycle_event_is_logged(ticket):
-    """Check the append-only journal before recovering a possibly missing event."""
-    events_path = runner.EVENTS
-    if not events_path.exists():
-        return False
-    with events_path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if event.get("event") != "TELEGRAM_DEAL_LIFECYCLE":
-                continue
-            try:
-                event_ticket = int(event.get("deal", 0) or 0)
-            except (TypeError, ValueError):
-                continue
-            if event_ticket == int(ticket):
-                return True
-    return False
-
-
 def _retry_deal_notification_outbox(state, symbol):
     """Retry durable notifications and repair a missing lifecycle journal event."""
     outbox = _deal_notification_outbox()
@@ -395,7 +376,7 @@ def _retry_deal_notification_outbox(state, symbol):
             item["message"], parse_mode="HTML"
         )
         delivered = bool(getattr(result, "success", False))
-        if lifecycle_event and not _deal_lifecycle_event_is_logged(ticket):
+        if lifecycle_event and not lifecycle_event_is_logged(runner.EVENTS, ticket):
             recovered_event = dict(lifecycle_event)
             recovered_event["telegram"] = {
                 "success": delivered,
