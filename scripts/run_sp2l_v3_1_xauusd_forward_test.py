@@ -737,6 +737,9 @@ def _run_scoped_symbol_lifecycle(cfg_runtime, state):
             save_state=runner.save_state,
             state=state,
             version=cfg.VERSION,
+            event_exists=lambda deal_ticket: lifecycle_event_is_logged(
+                runner.EVENTS, deal_ticket
+            ),
         )
         if not delivered:
             # Preserve chronological OPENED -> CLOSED delivery on failure.
