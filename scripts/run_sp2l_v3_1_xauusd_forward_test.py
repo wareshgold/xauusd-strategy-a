@@ -5,6 +5,7 @@ historical model. The initial TP remains fixed. Broker fills/exits are recorded
 as observed facts; no canonical production decision is made here.
 """
 from __future__ import annotations
+import json
 import os
 import time
 from datetime import timedelta
