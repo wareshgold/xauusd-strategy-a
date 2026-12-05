@@ -10,6 +10,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 
 
 class DealNotificationOutbox:
@@ -144,6 +145,17 @@ class DealNotificationOutbox:
 
 
 
+def _attempt_notification_send(send_message, message: str):
+    """Convert transport exceptions into retryable delivery failures."""
+    try:
+        return send_message(message)
+    except Exception as exc:
+        return SimpleNamespace(
+            success=False,
+            detail=f"{type(exc).__name__}: {exc}",
+        )
+
+
 def enqueue_and_deliver_notification(
     outbox: DealNotificationOutbox,
     ticket: int,
@@ -166,7 +178,7 @@ def enqueue_and_deliver_notification(
         ticket, message=message, symbol=symbol, deal_time=deal_time,
         order=order, position=position, lifecycle_event=lifecycle_event,
     )
-    result = send_message(message)
+    result = _attempt_notification_send(send_message, message)
     delivered = bool(getattr(result, "success", False))
     if first_observation:
         observed_event = dict(lifecycle_event)
@@ -230,7 +242,7 @@ def retry_pending_notifications(
             continue
         ticket = int(item["deal"])
         lifecycle_event = item.get("lifecycle_event")
-        result = send_message(item["message"])
+        result = _attempt_notification_send(send_message, item["message"])
         delivered = bool(getattr(result, "success", False))
         if lifecycle_event and not event_exists(ticket):
             recovered_event = dict(lifecycle_event)
