@@ -59,6 +59,111 @@ class DealNotificationOutboxTests(unittest.TestCase):
             ))
             self.assertEqual(outbox.pending_items()[0]["message"], "original")
 
+    def test_delivery_uses_original_persisted_message_for_duplicate_ticket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = DealNotificationOutbox(Path(directory) / "outbox.json")
+            original_event = {
+                "event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 111,
+                "symbol": "XAUUSD.ecn", "source": "original",
+            }
+            outbox.enqueue(
+                111, message="original durable body", symbol="XAUUSD.ecn",
+                deal_time=10, order=211, position=311,
+                lifecycle_event=original_event,
+            )
+            sent = []
+            logged = []
+            delivered = enqueue_and_deliver_notification(
+                outbox, 111, message="replacement body", symbol="EURUSD",
+                deal_time=99, order=299, position=399,
+                lifecycle_event={"event": "WRONG_REPLACEMENT_EVENT", "deal": 111},
+                first_observation=True,
+                send_message=lambda body: (
+                    sent.append(body)
+                    or type("Result", (), {"success": True, "detail": "accepted"})()
+                ),
+                log_event=logged.append, save_state=lambda state: None,
+                state={"deals": set()}, version="TEST",
+                event_exists=lambda ticket: False,
+            )
+            self.assertTrue(delivered)
+            self.assertEqual(sent, ["original durable body"])
+            self.assertEqual(logged[0]["source"], "original")
+            self.assertEqual(logged[0]["symbol"], "XAUUSD.ecn")
+
+    def test_enqueue_persistence_failure_prevents_external_send(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outbox.json"
+            outbox = DealNotificationOutbox(path)
+            sent = []
+            outbox._persist = lambda: (_ for _ in ()).throw(
+                OSError("simulated enqueue disk failure")
+            )
+            with self.assertRaisesRegex(OSError, "enqueue disk failure"):
+                enqueue_and_deliver_notification(
+                    outbox, 112, message="must not send", symbol="XAUUSD.ecn",
+                    deal_time=10, order=212, position=312,
+                    lifecycle_event={"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 112},
+                    first_observation=True,
+                    send_message=lambda body: sent.append(body),
+                    log_event=lambda event: None, save_state=lambda state: None,
+                    state={"deals": set()}, version="TEST",
+                )
+            self.assertEqual(sent, [])
+            self.assertEqual(len(outbox), 0)
+            self.assertFalse(path.exists())
+
+    def test_retry_journal_write_failure_keeps_item_and_recovery_can_duplicate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outbox.json"
+            outbox = DealNotificationOutbox(path)
+            audit = {
+                "event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 113,
+                "symbol": "XAUUSD.ecn",
+            }
+            outbox.enqueue(
+                113, message="accepted before audit failure", symbol="XAUUSD.ecn",
+                deal_time=10, order=213, position=313, lifecycle_event=audit,
+            )
+            accepted = []
+            state = {"deals": set()}
+
+            def accepted_send(body):
+                accepted.append(body)
+                return type("Result", (), {"success": True, "detail": "accepted"})()
+
+            with self.assertRaisesRegex(OSError, "journal append failure"):
+                retry_pending_notifications(
+                    outbox, symbol="XAUUSD.ecn", send_message=accepted_send,
+                    event_exists=lambda ticket: False,
+                    log_event=lambda event: (_ for _ in ()).throw(
+                        OSError("journal append failure")
+                    ),
+                    save_state=lambda value: None, state=state, version="TEST",
+                )
+            self.assertEqual(len(DealNotificationOutbox(path)), 1)
+            self.assertEqual(state["deals"], set())
+
+            # A fresh process retries because no durable lifecycle audit exists.
+            restarted = DealNotificationOutbox(path)
+            logged = []
+            self.assertTrue(retry_pending_notifications(
+                restarted, symbol="XAUUSD.ecn", send_message=accepted_send,
+                event_exists=lambda ticket: False,
+                log_event=logged.append, save_state=lambda value: None,
+                state=state, version="TEST",
+            ))
+            self.assertEqual(accepted, [
+                "accepted before audit failure", "accepted before audit failure",
+            ])
+            self.assertEqual(len(restarted), 0)
+            self.assertEqual(state["deals"], {113})
+            self.assertEqual(
+                len([event for event in logged
+                     if event.get("event") == "TELEGRAM_DEAL_LIFECYCLE"]),
+                1,
+            )
+
     def test_pending_items_are_ordered_by_deal_time_then_ticket(self):
         with tempfile.TemporaryDirectory() as directory:
             outbox = DealNotificationOutbox(Path(directory) / "outbox.json")
@@ -225,13 +330,17 @@ class DealNotificationOutboxTests(unittest.TestCase):
             self.assertIn("TimeoutError: timeout", logged[0]["telegram"]["detail"])
             self.assertEqual(saved, [set()])
 
-    def test_delivery_transaction_keeps_item_when_outbox_delete_fails(self):
+    def test_delivery_transaction_keeps_item_when_outbox_delete_fails_and_restart_duplicates(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "outbox.json"
             outbox = DealNotificationOutbox(path)
             outbox.enqueue(
                 503, message="may resend", symbol="XAUUSD.ecn",
                 deal_time=102, order=603, position=703,
+                lifecycle_event={
+                    "event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 503,
+                    "symbol": "XAUUSD.ecn",
+                },
             )
             original_persist = outbox._persist
             calls = {"count": 0}
@@ -243,20 +352,50 @@ class DealNotificationOutboxTests(unittest.TestCase):
                 return original_persist()
 
             outbox._persist = fail_delete_persist
-            with self.assertRaises(OSError):
+            accepted = []
+            logged = []
+            with self.assertRaisesRegex(OSError, "simulated disk failure"):
                 enqueue_and_deliver_notification(
                     outbox, 503, message="may resend", symbol="XAUUSD.ecn",
                     deal_time=102, order=603, position=703,
                     lifecycle_event={"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 503},
                     first_observation=True,
-                    send_message=lambda message: type(
-                        "Result", (), {"success": True, "detail": "accepted"}
-                    )(),
-                    log_event=lambda event: None, save_state=lambda value: None,
+                    send_message=lambda message: (
+                        accepted.append(message)
+                        or type("Result", (), {"success": True, "detail": "accepted"})()
+                    ),
+                    log_event=logged.append, save_state=lambda value: None,
                     state={"deals": set()}, version="TEST",
                 )
+            self.assertEqual(accepted, ["may resend"])
             self.assertEqual(len(outbox), 1)
             self.assertEqual(DealNotificationOutbox(path).pending_items()[0]["deal"], 503)
+
+            # Simulate process death after Telegram acceptance and failed local
+            # deletion. The new process has no memory of the first acceptance.
+            restarted = DealNotificationOutbox(path)
+            state = {"deals": set()}
+            self.assertTrue(retry_pending_notifications(
+                restarted, symbol="XAUUSD.ecn",
+                send_message=lambda message: (
+                    accepted.append(message)
+                    or type("Result", (), {"success": True, "detail": "accepted-again"})()
+                ),
+                event_exists=lambda ticket: any(
+                    event.get("event") == "TELEGRAM_DEAL_LIFECYCLE"
+                    and event.get("deal") == ticket for event in logged
+                ),
+                log_event=logged.append, save_state=lambda value: None,
+                state=state, version="TEST",
+            ))
+            self.assertEqual(accepted, ["may resend", "may resend"])
+            self.assertEqual(len(restarted), 0)
+            self.assertEqual(state["deals"], {503})
+            self.assertEqual(
+                len([event for event in logged
+                     if event.get("event") == "TELEGRAM_DEAL_LIFECYCLE"]),
+                1,
+            )
 
     def test_retry_send_exception_leaves_item_pending(self):
         with tempfile.TemporaryDirectory() as directory:
