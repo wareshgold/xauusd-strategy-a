@@ -8,6 +8,7 @@ from pathlib import Path
 
 from sp2l_deal_notification_outbox import (
     DealNotificationOutbox,
+    enqueue_and_deliver_notification,
     lifecycle_event_is_logged,
     retry_pending_notifications,
 )
@@ -103,6 +104,63 @@ class DealNotificationOutboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "missing.jsonl"
             self.assertFalse(lifecycle_event_is_logged(path, 101))
+
+    def test_production_delivery_transaction_persists_before_send_and_updates_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outbox.json"
+            outbox = DealNotificationOutbox(path)
+            state = {"deals": set()}
+            logged = []
+            saved = []
+            observed = {
+                "event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 501,
+                "symbol": "XAUUSD.ecn",
+            }
+            send_observations = []
+
+            def send(message):
+                # The exact payload must already be durable before external send.
+                persisted = json.loads(path.read_text(encoding="utf-8"))
+                send_observations.append(persisted["pending"]["501"]["message"])
+                return type("Result", (), {"success": True, "detail": "ok"})()
+
+            delivered = enqueue_and_deliver_notification(
+                outbox, 501, message="exact telegram body", symbol="XAUUSD.ecn",
+                deal_time=100, order=601, position=701,
+                lifecycle_event=observed, first_observation=True,
+                send_message=send, log_event=logged.append,
+                save_state=lambda value: saved.append(set(value["deals"])),
+                state=state, version="TEST",
+            )
+            self.assertTrue(delivered)
+            self.assertEqual(send_observations, ["exact telegram body"])
+            self.assertEqual(len(DealNotificationOutbox(path)), 0)
+            self.assertEqual(state["deals"], {501})
+            self.assertTrue(logged[0]["telegram"]["success"])
+            self.assertEqual(saved, [{501}])
+
+    def test_production_delivery_failure_keeps_durable_item_and_does_not_mark_deal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outbox.json"
+            outbox = DealNotificationOutbox(path)
+            state = {"deals": set()}
+            logged = []
+            delivered = enqueue_and_deliver_notification(
+                outbox, 502, message="retry me", symbol="XAUUSD.ecn",
+                deal_time=101, order=602, position=702,
+                lifecycle_event={"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 502},
+                first_observation=True,
+                send_message=lambda message: type(
+                    "Result", (), {"success": False, "detail": "offline"}
+                )(),
+                log_event=logged.append, save_state=lambda value: None,
+                state=state, version="TEST",
+            )
+            self.assertFalse(delivered)
+            reloaded = DealNotificationOutbox(path)
+            self.assertEqual(reloaded.pending_items()[0]["message"], "retry me")
+            self.assertEqual(state["deals"], set())
+            self.assertFalse(logged[0]["telegram"]["success"])
 
     def test_retry_success_repairs_audit_and_marks_delivered(self):
         with tempfile.TemporaryDirectory() as directory:
