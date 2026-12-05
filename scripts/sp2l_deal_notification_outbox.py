@@ -141,3 +141,27 @@ class DealNotificationOutbox:
 
     def __len__(self) -> int:
         return len(self._pending)
+
+
+
+def lifecycle_event_is_logged(events_path: str | Path, ticket: int) -> bool:
+    """Return whether the append-only journal already contains this deal event."""
+    path = Path(events_path)
+    if not path.exists():
+        return False
+    target = int(ticket)
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict) or event.get("event") != "TELEGRAM_DEAL_LIFECYCLE":
+                continue
+            try:
+                event_ticket = int(event.get("deal", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if event_ticket == target:
+                return True
+    return False
