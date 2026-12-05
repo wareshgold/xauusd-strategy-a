@@ -140,6 +140,44 @@ class DealNotificationOutboxTests(unittest.TestCase):
             self.assertTrue(logged[0]["telegram"]["success"])
             self.assertEqual(saved, [{501}])
 
+    def test_event_journal_is_authoritative_over_memory_observation_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outbox = DealNotificationOutbox(Path(directory) / "outbox.json")
+            state = {"deals": set()}
+            logged = []
+            delivered = enqueue_and_deliver_notification(
+                outbox, 506, message="repair missing audit", symbol="XAUUSD.ecn",
+                deal_time=105, order=606, position=706,
+                lifecycle_event={"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 506},
+                first_observation=False,
+                send_message=lambda message: type(
+                    "Result", (), {"success": True, "detail": "accepted"}
+                )(),
+                log_event=logged.append, save_state=lambda value: None,
+                state=state, version="TEST",
+                event_exists=lambda ticket: False,
+            )
+            self.assertTrue(delivered)
+            self.assertEqual(logged[0]["event"], "TELEGRAM_DEAL_LIFECYCLE")
+            self.assertTrue(logged[0]["telegram"]["success"])
+
+            # If the durable journal already contains the event, do not append
+            # another lifecycle record even if the caller's flag says first.
+            existing = []
+            enqueue_and_deliver_notification(
+                outbox, 507, message="already audited", symbol="XAUUSD.ecn",
+                deal_time=106, order=607, position=707,
+                lifecycle_event={"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 507},
+                first_observation=True,
+                send_message=lambda message: type(
+                    "Result", (), {"success": True, "detail": "accepted"}
+                )(),
+                log_event=existing.append, save_state=lambda value: None,
+                state=state, version="TEST",
+                event_exists=lambda ticket: True,
+            )
+            self.assertEqual(existing, [])
+
     def test_production_delivery_failure_keeps_durable_item_and_does_not_mark_deal(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "outbox.json"
