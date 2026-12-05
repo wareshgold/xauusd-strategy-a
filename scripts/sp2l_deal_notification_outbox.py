@@ -165,3 +165,49 @@ def lifecycle_event_is_logged(events_path: str | Path, ticket: int) -> bool:
             if event_ticket == target:
                 return True
     return False
+
+
+
+def retry_pending_notifications(
+    outbox: DealNotificationOutbox,
+    *,
+    symbol: str,
+    send_message,
+    event_exists,
+    log_event,
+    save_state,
+    state: dict[str, Any],
+    version: str,
+) -> bool:
+    """Retry queued messages and repair missing lifecycle audit events."""
+    for item in outbox.pending_items():
+        if item["symbol"] != str(symbol):
+            continue
+        ticket = int(item["deal"])
+        lifecycle_event = item.get("lifecycle_event")
+        result = send_message(item["message"])
+        delivered = bool(getattr(result, "success", False))
+        if lifecycle_event and not event_exists(ticket):
+            recovered_event = dict(lifecycle_event)
+            recovered_event["telegram"] = {
+                "success": delivered,
+                "detail": getattr(result, "detail", None),
+                "recovered_from_durable_outbox": True,
+            }
+            log_event(recovered_event)
+        if not delivered:
+            return False
+        outbox.mark_delivered(ticket)
+        state.setdefault("deals", set()).add(ticket)
+        log_event({
+            "event": "TELEGRAM_DEAL_NOTIFICATION_DELIVERED",
+            "version": version,
+            "symbol": str(symbol),
+            "deal": ticket,
+            "order": int(item["order"]),
+            "position": int(item["position"]),
+            "recovered_from_durable_outbox": True,
+            "canonical": False,
+        })
+        save_state(state)
+    return True
