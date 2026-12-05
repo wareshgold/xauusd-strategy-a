@@ -223,8 +223,8 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
     def test_mt5_history_none_defers_without_sending(self):
         deal = self._deal(9003, entry=0)
         h = self._harness([deal], [True], history_orders_result=None)
-        # An empty valid history result is not a failure; use a query that raises
-        # to verify the actual lifecycle's fail-closed error path.
+        # An empty valid history result is not a failure; return None to
+        # verify the actual lifecycle's fail-closed query-error path.
         def failed_history_orders(*, ticket):
             h["calls"].append("history_orders")
             return None
