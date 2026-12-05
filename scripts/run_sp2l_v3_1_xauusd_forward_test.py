@@ -360,12 +360,40 @@ def _deal_notification_outbox():
     return _DEAL_NOTIFICATION_OUTBOX
 
 
+def _deal_lifecycle_event_is_logged(ticket):
+    """Check the append-only journal before recovering a possibly missing event."""
+    events_path = runner.EVENTS
+    if not events_path.exists():
+        return False
+    with events_path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if (
+                event.get("event") == "TELEGRAM_DEAL_LIFECYCLE"
+                and int(event.get("deal", 0) or 0) == int(ticket)
+            ):
+                return True
+    return False
+
+
 def _retry_deal_notification_outbox(state, symbol):
-    """Retry durable, already-observed notifications before querying new deals."""
+    """Retry durable notifications and repair a missing lifecycle journal event."""
     outbox = _deal_notification_outbox()
     for item in outbox.pending_items():
         if item["symbol"] != str(symbol):
             continue
+        ticket = int(item["deal"])
+        lifecycle_event = item.get("lifecycle_event")
+        if lifecycle_event and not _deal_lifecycle_event_is_logged(ticket):
+            recovered_event = dict(lifecycle_event)
+            recovered_event["telegram"] = {
+                "success": False,
+                "detail": "RECOVERED_FROM_DURABLE_OUTBOX",
+            }
+            runner.log_event(recovered_event)
         result = runner.gateway.send_telegram_message(
             item["message"], parse_mode="HTML"
         )
@@ -373,7 +401,6 @@ def _retry_deal_notification_outbox(state, symbol):
             # Keep this item and all later notifications queued. This preserves
             # chronological OPENED -> CLOSED delivery across process restarts.
             return False
-        ticket = int(item["deal"])
         outbox.mark_delivered(ticket)
         state.setdefault("deals", set()).add(ticket)
         runner.log_event({
@@ -705,8 +732,25 @@ def _run_scoped_symbol_lifecycle(cfg_runtime, state):
         message = runner.lifecycle_message(
             deal, symbol, cfg.XAU_PIP_SIZE_PRICE, magic
         )
-        # Persist the exact rendered notification before attempting Telegram.
-        # This is deliberately separate from the fresh research State.
+        profit=float(getattr(deal,"profit",0.0) or 0.0)
+        commission=float(getattr(deal,"commission",0.0) or 0.0)
+        swap=float(getattr(deal,"swap",0.0) or 0.0)
+        lifecycle_event = {
+            "event":"TELEGRAM_DEAL_LIFECYCLE","version":cfg.VERSION,
+            "symbol":symbol,"deal":ticket,"order":order,"position":position,
+            "signal_id":execution_meta.get("signal_id"),
+            "entry":int(getattr(deal,"entry",-1)),
+            "reason":int(getattr(deal,"reason",-1)),
+            "entry_price":entry_price,
+            "theoretical_entry":execution_meta.get("theoretical_entry"),
+            "theoretical_sl":execution_meta.get("sl"),
+            "theoretical_tp":execution_meta.get("tp"),
+            "exit_price":float(deal.price),"profit":profit,
+            "commission":commission,"swap":swap,"net":profit+commission+swap,
+            "telegram":{"success":False,"detail":"PENDING_DURABLE_OUTBOX"},
+            "canonical":False}
+        # Persist both the exact message and its audit payload before Telegram.
+        # This lets restart recovery repair a journal gap after process failure.
         outbox = _deal_notification_outbox()
         outbox.enqueue(
             ticket,
@@ -715,28 +759,17 @@ def _run_scoped_symbol_lifecycle(cfg_runtime, state):
             deal_time=deal_epoch,
             order=order,
             position=position,
+            lifecycle_event=lifecycle_event,
         )
         first_observation = claim_deal_lifecycle_event(state, ticket)
         tg=runner.gateway.send_telegram_message(message, parse_mode="HTML")
         delivered=bool(getattr(tg,"success",False))
-        profit=float(getattr(deal,"profit",0.0) or 0.0)
-        commission=float(getattr(deal,"commission",0.0) or 0.0)
-        swap=float(getattr(deal,"swap",0.0) or 0.0)
         if first_observation:
-            runner.log_event({
-                "event":"TELEGRAM_DEAL_LIFECYCLE","version":cfg.VERSION,
-                "symbol":symbol,"deal":ticket,"order":order,"position":position,
-                "signal_id":execution_meta.get("signal_id"),
-                "entry":int(getattr(deal,"entry",-1)),
-                "reason":int(getattr(deal,"reason",-1)),
-                "entry_price":entry_price,
-                "theoretical_entry":execution_meta.get("theoretical_entry"),
-                "theoretical_sl":execution_meta.get("sl"),
-                "theoretical_tp":execution_meta.get("tp"),
-                "exit_price":float(deal.price),"profit":profit,
-                "commission":commission,"swap":swap,"net":profit+commission+swap,
-                "telegram":{"success":delivered,"detail":getattr(tg,"detail",None)},
-                "canonical":False})
+            observed_event = dict(lifecycle_event)
+            observed_event["telegram"] = {
+                "success":delivered,"detail":getattr(tg,"detail",None)
+            }
+            runner.log_event(observed_event)
         if delivered:
             # Remove only after Telegram reports success. If this local write
             # fails, the retained item may be resent; delivery is at-least-once.
