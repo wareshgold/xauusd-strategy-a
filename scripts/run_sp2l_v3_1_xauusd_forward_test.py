@@ -336,6 +336,7 @@ from sp2l_deal_lifecycle_dedupe import claim_deal_lifecycle_event
 from sp2l_deal_notification_outbox import (
     DealNotificationOutbox,
     lifecycle_event_is_logged,
+    retry_pending_notifications,
 )
 from sp2l_v31_startup_recovery import recover_owned_broker_inventory
 from sp2l_v31_entry_guard import inspect_owned_exposure
@@ -365,43 +366,22 @@ def _deal_notification_outbox():
 
 
 def _retry_deal_notification_outbox(state, symbol):
-    """Retry durable notifications and repair a missing lifecycle journal event."""
-    outbox = _deal_notification_outbox()
-    for item in outbox.pending_items():
-        if item["symbol"] != str(symbol):
-            continue
-        ticket = int(item["deal"])
-        lifecycle_event = item.get("lifecycle_event")
-        result = runner.gateway.send_telegram_message(
-            item["message"], parse_mode="HTML"
-        )
-        delivered = bool(getattr(result, "success", False))
-        if lifecycle_event and not lifecycle_event_is_logged(runner.EVENTS, ticket):
-            recovered_event = dict(lifecycle_event)
-            recovered_event["telegram"] = {
-                "success": delivered,
-                "detail": getattr(result, "detail", None),
-                "recovered_from_durable_outbox": True,
-            }
-            runner.log_event(recovered_event)
-        if not delivered:
-            # Keep this item and all later notifications queued. This preserves
-            # chronological OPENED -> CLOSED delivery across process restarts.
-            return False
-        outbox.mark_delivered(ticket)
-        state.setdefault("deals", set()).add(ticket)
-        runner.log_event({
-            "event": "TELEGRAM_DEAL_NOTIFICATION_DELIVERED",
-            "version": cfg.VERSION,
-            "symbol": str(symbol),
-            "deal": ticket,
-            "order": int(item["order"]),
-            "position": int(item["position"]),
-            "recovered_from_durable_outbox": True,
-            "canonical": False,
-        })
-        runner.save_state(state)
-    return True
+    """Retry durable deal messages before querying new broker history."""
+    return retry_pending_notifications(
+        _deal_notification_outbox(),
+        symbol=symbol,
+        send_message=lambda message: runner.gateway.send_telegram_message(
+            message, parse_mode="HTML"
+        ),
+        event_exists=lambda ticket: lifecycle_event_is_logged(
+            runner.EVENTS, ticket
+        ),
+        log_event=runner.log_event,
+        save_state=runner.save_state,
+        state=state,
+        version=cfg.VERSION,
+    )
+
 
 def _fresh_v3_state():
     return {"seen": {}, "notified": set(), "deals": set(), "deal_events": set(), "orders": set(),
