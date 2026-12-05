@@ -332,6 +332,7 @@ runner.monitor_position_lifecycle=trail_positions
 # are eligible for lifecycle reporting/cancellation.
 from datetime import datetime, timezone
 from sp2l_deal_lifecycle_dedupe import claim_deal_lifecycle_event
+from sp2l_deal_notification_outbox import DealNotificationOutbox
 from sp2l_v31_startup_recovery import recover_owned_broker_inventory
 from sp2l_v31_entry_guard import inspect_owned_exposure
 from sp2l_v31_startup_safety import (
@@ -342,6 +343,51 @@ from sp2l_v31_startup_safety import (
 )
 _RUN_STARTED_UTC = datetime.now(timezone.utc)
 _original_main = runner.main
+_DEAL_NOTIFICATION_OUTBOX = None
+_DEAL_NOTIFICATION_OUTBOX_FILE = (
+    runner.RUNTIME / "sp2l_v3_1_xauusd_deal_notification_outbox.json"
+)
+
+
+def _deal_notification_outbox():
+    global _DEAL_NOTIFICATION_OUTBOX
+    if _DEAL_NOTIFICATION_OUTBOX is None:
+        # A corrupt outbox must fail closed; silently resetting it could lose
+        # a deal notification that was already observed but not delivered.
+        _DEAL_NOTIFICATION_OUTBOX = DealNotificationOutbox(
+            _DEAL_NOTIFICATION_OUTBOX_FILE
+        )
+    return _DEAL_NOTIFICATION_OUTBOX
+
+
+def _retry_deal_notification_outbox(state, symbol):
+    """Retry durable, already-observed notifications before querying new deals."""
+    outbox = _deal_notification_outbox()
+    for item in outbox.pending_items():
+        if item["symbol"] != str(symbol):
+            continue
+        result = runner.gateway.send_telegram_message(
+            item["message"], parse_mode="HTML"
+        )
+        if not bool(getattr(result, "success", False)):
+            # Keep this item and all later notifications queued. This preserves
+            # chronological OPENED -> CLOSED delivery across process restarts.
+            return False
+        ticket = int(item["deal"])
+        outbox.mark_delivered(ticket)
+        state.setdefault("deals", set()).add(ticket)
+        runner.log_event({
+            "event": "TELEGRAM_DEAL_NOTIFICATION_DELIVERED",
+            "version": cfg.VERSION,
+            "symbol": str(symbol),
+            "deal": ticket,
+            "order": int(item["order"]),
+            "position": int(item["position"]),
+            "recovered_from_durable_outbox": True,
+            "canonical": False,
+        })
+        runner.save_state(state)
+    return True
 
 def _fresh_v3_state():
     return {"seen": {}, "notified": set(), "deals": set(), "deal_events": set(), "orders": set(),
@@ -576,6 +622,9 @@ def _run_scoped_position_lifecycle(cfg_runtime, state):
 
 def _run_scoped_symbol_lifecycle(cfg_runtime, state):
     symbol, magic, pip = cfg_runtime["symbol"], cfg_runtime["magic"], cfg_runtime["pip_size"]
+    if not _retry_deal_notification_outbox(state, symbol):
+        runner.save_state(state)
+        return
     tracked_orders, tracked_positions = set(state["orders"]), set(state["positions"])
     if not tracked_orders and not tracked_positions:
         return
@@ -653,9 +702,22 @@ def _run_scoped_symbol_lifecycle(cfg_runtime, state):
         # Event observation and Telegram delivery are separate state dimensions.
         # A missing Telegram configuration must not cause the same broker deal
         # to be appended to the event log on every polling cycle.
+        message = runner.lifecycle_message(
+            deal, symbol, cfg.XAU_PIP_SIZE_PRICE, magic
+        )
+        # Persist the exact rendered notification before attempting Telegram.
+        # This is deliberately separate from the fresh research State.
+        outbox = _deal_notification_outbox()
+        outbox.enqueue(
+            ticket,
+            message=message,
+            symbol=symbol,
+            deal_time=deal_epoch,
+            order=order,
+            position=position,
+        )
         first_observation = claim_deal_lifecycle_event(state, ticket)
-        tg=runner.gateway.send_telegram_message(
-            runner.lifecycle_message(deal,symbol,cfg.XAU_PIP_SIZE_PRICE,magic), parse_mode="HTML")
+        tg=runner.gateway.send_telegram_message(message, parse_mode="HTML")
         delivered=bool(getattr(tg,"success",False))
         profit=float(getattr(deal,"profit",0.0) or 0.0)
         commission=float(getattr(deal,"commission",0.0) or 0.0)
@@ -676,6 +738,9 @@ def _run_scoped_symbol_lifecycle(cfg_runtime, state):
                 "telegram":{"success":delivered,"detail":getattr(tg,"detail",None)},
                 "canonical":False})
         if delivered:
+            # Remove only after Telegram reports success. If this local write
+            # fails, the retained item may be resent; delivery is at-least-once.
+            outbox.mark_delivered(ticket)
             state["deals"].add(ticket)
             if not first_observation:
                 runner.log_event({
