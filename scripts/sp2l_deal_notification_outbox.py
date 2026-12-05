@@ -128,6 +128,11 @@ class DealNotificationOutbox:
             key=lambda item: (int(item["deal_time"]), int(item["deal"])),
         )
 
+    def get_pending(self, ticket: int) -> dict[str, Any] | None:
+        """Return a copy of the durable item for a ticket, if it is queued."""
+        item = self._pending.get(str(int(ticket)))
+        return dict(item) if item is not None else None
+
     def mark_delivered(self, ticket: int) -> bool:
         key = str(int(ticket))
         item = self._pending.pop(key, None)
@@ -179,6 +184,16 @@ def enqueue_and_deliver_notification(
         ticket, message=message, symbol=symbol, deal_time=deal_time,
         order=order, position=position, lifecycle_event=lifecycle_event,
     )
+    # A duplicate enqueue must deliver the original durable payload, never a
+    # newly rendered message or audit record for the same broker deal ticket.
+    item = outbox.get_pending(ticket)
+    if item is None:
+        raise RuntimeError(f"deal notification {int(ticket)} is not pending after enqueue")
+    message = item["message"]
+    symbol = item["symbol"]
+    position = int(item["position"])
+    lifecycle_event = item.get("lifecycle_event") or lifecycle_event
+
     # The durable journal is authoritative. In-memory observation can outlive
     # a failed journal append, so use it when the caller provides a lookup.
     should_log_event = bool(first_observation)
