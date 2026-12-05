@@ -29,3 +29,22 @@ The outbox only protects notifications after their payload has been durably enqu
 runtime/sp2l_v3_1_xauusd_deal_notification_outbox.json
 
 This file is operational delivery state, not strategy evidence and not a canonical strategy rule.
+
+## Verification
+
+The unit tests for the outbox transaction are in
+`scripts/test_sp2l_deal_notification_outbox.py`. The actual V3.1 lifecycle
+function also has a mocked integration harness in
+`scripts/test_sp2l_v31_deal_lifecycle_integration.py`. That harness compiles
+the lifecycle function from the runner source and injects mocked MT5 history
+queries and a mocked Telegram gateway; it does not import/connect to a live
+MT5 terminal or send Telegram messages.
+
+Run both focused suites from the repository's `scripts` directory:
+
+```powershell
+python -m unittest test_sp2l_deal_notification_outbox test_sp2l_v31_deal_lifecycle_integration -v
+```
+
+These tests verify the local lifecycle wiring and retry contract only. They do
+not replace a separately authorized demo-runtime smoke test.
