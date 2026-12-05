@@ -331,7 +331,7 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
         def log_after_restart(event):
             h["logged"].append(dict(event))
             with h["events_path"].open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(event, sort_keys=True) + "\\n")
+                handle.write(json.dumps(event, sort_keys=True) + "\n")
 
         def save_after_restart(state):
             h["saved"].append(set(state.get("deals", set())))
