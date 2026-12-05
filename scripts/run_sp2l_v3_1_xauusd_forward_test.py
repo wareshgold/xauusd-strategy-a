@@ -372,10 +372,13 @@ def _deal_lifecycle_event_is_logged(ticket):
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if (
-                event.get("event") == "TELEGRAM_DEAL_LIFECYCLE"
-                and int(event.get("deal", 0) or 0) == int(ticket)
-            ):
+            if event.get("event") != "TELEGRAM_DEAL_LIFECYCLE":
+                continue
+            try:
+                event_ticket = int(event.get("deal", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if event_ticket == int(ticket):
                 return True
     return False
 
