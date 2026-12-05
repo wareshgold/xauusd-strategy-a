@@ -8,7 +8,8 @@ This outbox addresses a narrower delivery gap: a deal already observed by the ru
 
 ## Contract
 
-- A notification is written to a dedicated JSON outbox before the Telegram send is attempted.
+- A notification is written to a dedicated JSON outbox before the Telegram send is attempted. If the enqueue write fails, the transaction aborts before calling Telegram.
+- If a ticket is already pending, the transaction sends the original persisted message and audit payload; a newly rendered replacement for the same ticket is not substituted.
 - The outbox stores the exact rendered message, the lifecycle audit payload, and the deal ticket, symbol, deal time, order, and position identifiers.
 - On retry, if the append-only event journal does not yet contain that deal's `TELEGRAM_DEAL_LIFECYCLE` event, recovery writes the stored audit payload after the Telegram attempt, recording that attempt's actual success/failure result. This repairs a crash between durable enqueue and lifecycle-event logging without guessing the delivery outcome.
 - Pending items are retried in deal-time/ticket order before new lifecycle history is processed.
@@ -19,6 +20,7 @@ This outbox addresses a narrower delivery gap: a deal already observed by the ru
 - If State persistence fails after the lifecycle event is journaled and the outbox item is durably removed, the in-memory deal marker is already updated. The runner fails closed on the persistence exception; a later poll in the same process does not resend the completed deal.
 - The outbox is independent of the fresh research State and does not restore candidate, signal, order, position, or strategy state.
 - Corrupt or unsupported outbox data fails closed; it is not silently discarded.
+- Persistence writes a same-directory temporary file, flushes and `fsync`s that file, then replaces the target with `os.replace`. This supports atomic replacement against partial-file visibility, but the implementation does not `fsync` the containing directory and therefore does not claim an absolute power-loss durability guarantee for the rename.
 
 ## Delivery guarantee and boundary
 
@@ -42,7 +44,7 @@ the lifecycle function from the runner source and injects mocked MT5 history
 queries and a mocked Telegram gateway; it does not import/connect to a live
 MT5 terminal or send Telegram messages. Fault-injection cases cover a
 lifecycle event-journal write failure and a State-save failure after delivery,
-including recovery and duplicate-delivery boundaries.
+including enqueue-write failure, journal-write failure during recovery, duplicate-ticket payload stability, and the explicit at-least-once duplicate window when Telegram accepts a message but local outbox deletion fails. These are fault-injected local tests, not proof of filesystem behavior under physical power loss.
 
 Run both focused suites from the repository's `scripts` directory:
 
