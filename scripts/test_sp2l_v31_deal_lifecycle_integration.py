@@ -158,6 +158,7 @@ class V31DealLifecycleIntegrationTests(unittest.TestCase):
             "_deal_notification_outbox": lambda: outbox,
             "claim_deal_lifecycle_event": claim_deal_lifecycle_event,
             "enqueue_and_deliver_notification": enqueue_and_deliver_notification,
+            "lifecycle_event_is_logged": lifecycle_event_is_logged,
         }
         lifecycle = _load_actual_lifecycle_function(namespace)
         return {
