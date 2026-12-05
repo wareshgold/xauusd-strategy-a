@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sp2l_deal_notification_outbox import DealNotificationOutbox
+from sp2l_deal_notification_outbox import (
+    DealNotificationOutbox,
+    lifecycle_event_is_logged,
+)
 
 
 class DealNotificationOutboxTests(unittest.TestCase):
@@ -82,11 +85,29 @@ class DealNotificationOutboxTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 DealNotificationOutbox(path)
 
+    def test_lifecycle_journal_lookup_ignores_malformed_lines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "events.jsonl"
+            path.write_text(
+                "{not-json}\\n"
+                + json.dumps({"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": "bad"}) + "\\n"
+                + json.dumps({"event": "OTHER_EVENT", "deal": 101}) + "\\n"
+                + json.dumps({"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 101}) + "\\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(lifecycle_event_is_logged(path, 101))
+            self.assertFalse(lifecycle_event_is_logged(path, 102))
+
+    def test_lifecycle_journal_lookup_handles_missing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing.jsonl"
+            self.assertFalse(lifecycle_event_is_logged(path, 101))
+
     def test_invalid_pending_item_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "outbox.json"
             path.write_text(json.dumps({
-                "schema_version": 1,
+                "schema_version": 2,
                 "pending": {"101": {"message": "", "symbol": "XAUUSD.ecn"}},
             }), encoding="utf-8")
             with self.assertRaises(RuntimeError):
