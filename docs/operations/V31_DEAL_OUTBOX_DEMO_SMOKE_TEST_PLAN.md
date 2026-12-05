@@ -2,9 +2,13 @@
 
 ## Status
 
-Prepared after the focused unit and mocked integration suites passed on revision
-`9ea6e587`. This document is a test plan only. It does not authorize or perform
-a runner launch, a Telegram send, or any MT5 order operation.
+Historical transport smoke test: the isolated Telegram/outbox check was executed
+on the earlier review revision `9ea6e587`; the operator confirmed the labeled
+test message in the configured destination. A read-only Demo preflight was also
+completed separately. Those results do not validate subsequent source revisions
+or the hardening changes in this branch. This document remains a test plan and
+does not authorize or perform a new runner launch, Telegram send, or MT5 order
+operation.
 
 ## Objective
 
@@ -45,12 +49,12 @@ a strategy-performance test and does not validate canonical SP2L geometry.
 
 Record, without secrets:
 - repository and branch;
-- exact commit SHA (expected starting revision: `9ea6e587`);
+- exact commit SHA actually under test (record the full SHA; do not assume the historical `9ea6e587` revision is current);
 - Python interpreter path and version;
 - hashes of the outbox module and V3.1 runner source;
 - confirmation that the review worktree is clean.
 
-Do not proceed if the tested source revision differs from the recorded revision.
+Do not proceed if the tested source revision differs from the recorded revision. After any source change, rerun the focused unit and mocked integration suites; the historical Telegram smoke-test result must not be carried forward as evidence for changed code.
 
 ### 2. Read-only Demo identity check
 
