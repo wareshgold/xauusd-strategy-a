@@ -1,6 +1,7 @@
 """Tests for durable V3.1 deal-notification outbox behavior."""
 from __future__ import annotations
 
+import ast
 import json
 import tempfile
 import unittest
@@ -161,6 +162,85 @@ class DealNotificationOutboxTests(unittest.TestCase):
             self.assertEqual(reloaded.pending_items()[0]["message"], "retry me")
             self.assertEqual(state["deals"], set())
             self.assertFalse(logged[0]["telegram"]["success"])
+
+    def test_delivery_transaction_keeps_item_when_outbox_delete_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outbox.json"
+            outbox = DealNotificationOutbox(path)
+            outbox.enqueue(
+                503, message="may resend", symbol="XAUUSD.ecn",
+                deal_time=102, order=603, position=703,
+            )
+            original_persist = outbox._persist
+            calls = {"count": 0}
+
+            def fail_delete_persist():
+                calls["count"] += 1
+                if calls["count"] == 1:
+                    raise OSError("simulated disk failure")
+                return original_persist()
+
+            outbox._persist = fail_delete_persist
+            with self.assertRaises(OSError):
+                enqueue_and_deliver_notification(
+                    outbox, 503, message="may resend", symbol="XAUUSD.ecn",
+                    deal_time=102, order=603, position=703,
+                    lifecycle_event={"event": "TELEGRAM_DEAL_LIFECYCLE", "deal": 503},
+                    first_observation=True,
+                    send_message=lambda message: type(
+                        "Result", (), {"success": True, "detail": "accepted"}
+                    )(),
+                    log_event=lambda event: None, save_state=lambda value: None,
+                    state={"deals": set()}, version="TEST",
+                )
+            self.assertEqual(len(outbox), 1)
+            self.assertEqual(DealNotificationOutbox(path).pending_items()[0]["deal"], 503)
+
+    def test_retry_send_exception_leaves_item_pending(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outbox.json"
+            outbox = DealNotificationOutbox(path)
+            outbox.enqueue(
+                504, message="retry after exception", symbol="XAUUSD.ecn",
+                deal_time=103, order=604, position=704,
+            )
+            with self.assertRaises(TimeoutError):
+                retry_pending_notifications(
+                    outbox, symbol="XAUUSD.ecn",
+                    send_message=lambda message: (_ for _ in ()).throw(TimeoutError("timeout")),
+                    event_exists=lambda ticket: False,
+                    log_event=lambda event: None, save_state=lambda value: None,
+                    state={"deals": set()}, version="TEST",
+                )
+            self.assertEqual(DealNotificationOutbox(path).pending_items()[0]["deal"], 504)
+
+    def test_runner_wires_retry_before_history_and_uses_delivery_transaction(self):
+        runner_path = Path(__file__).with_name("run_sp2l_v3_1_xauusd_forward_test.py")
+        tree = ast.parse(runner_path.read_text(encoding="utf-8"))
+        lifecycle = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_run_scoped_symbol_lifecycle"
+        )
+        calls = [
+            node.func.id for node in ast.walk(lifecycle)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        ]
+        self.assertIn("_retry_deal_notification_outbox", calls)
+        self.assertIn("enqueue_and_deliver_notification", calls)
+        retry_line = next(
+            node.lineno for node in ast.walk(lifecycle)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_retry_deal_notification_outbox"
+        )
+        history_line = next(
+            node.lineno for node in ast.walk(lifecycle)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "collect_tracked_deals"
+        )
+        self.assertLess(retry_line, history_line)
 
     def test_retry_success_repairs_audit_and_marks_delivered(self):
         with tempfile.TemporaryDirectory() as directory:
