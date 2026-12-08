@@ -37,7 +37,7 @@ The PowerShell test compiles a tiny fake child executable and invokes the launch
 4. execution flags are true only with the explicit demo switch;
 5. the five process environment variables are restored after each invocation; and
 6. a non-zero child exit code is propagated; and
-7. an isolated nested PowerShell host restores its process environment after its fake native child is forcibly terminated.
+7. an isolated nested PowerShell host restores its process environment after its fake native child is forcibly terminated, and the nested host's non-zero exit status matches the launcher's propagated child status.
 
 The test does not import Python, connect to MT5, access account data, create orders, or modify the operational Runner.
 
