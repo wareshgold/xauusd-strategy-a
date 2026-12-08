@@ -142,9 +142,24 @@ def test_candidate_selector_is_recomputed_from_a_ten_bar_window():
     assert isinstance(default, ast.Constant) and default.value == 10
 
     selector = _function(tree, "find_latest_candidate")
-    assert any(
-        isinstance(node, ast.Call)
+    max_call = next(
+        node for node in ast.walk(selector)
+        if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
         and node.func.id == "max"
-        for node in ast.walk(selector)
     )
+    assert any(
+        keyword.arg == "key"
+        and isinstance(keyword.value, ast.Lambda)
+        and "trigger_time" in ast.unparse(keyword.value)
+        for keyword in max_call.keywords
+    )
+
+    main = _function(tree, "main")
+    called = {
+        node.func.id
+        for node in ast.walk(main)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "rates" in called
+    assert "find_latest_candidate" in called
