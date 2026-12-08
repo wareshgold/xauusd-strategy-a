@@ -198,13 +198,17 @@ def test_selector_can_return_a_again_if_newer_b_is_no_longer_eligible():
     find_candidate = namespace["find_latest_candidate"]
     candles = [{"index": i} for i in range(5)]
 
-    eligible_setup_ends.update({2, 3})
-    first = find_candidate(candles, SYMBOL)
-    assert first["trigger_time"] == 200
-    assert first["direction"] == "SELL"
-
-    eligible_setup_ends.clear()
     eligible_setup_ends.add(2)
+    first = find_candidate(candles, SYMBOL)
+    assert first["trigger_time"] == 100
+    assert first["direction"] == "BUY"
+
+    eligible_setup_ends.add(3)
     second = find_candidate(candles, SYMBOL)
-    assert second["trigger_time"] == 100
-    assert second["direction"] == "BUY"
+    assert second["trigger_time"] == 200
+    assert second["direction"] == "SELL"
+
+    eligible_setup_ends.remove(3)
+    third = find_candidate(candles, SYMBOL)
+    assert third["trigger_time"] == 100
+    assert third["direction"] == "BUY"
