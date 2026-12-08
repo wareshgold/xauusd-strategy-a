@@ -162,11 +162,14 @@ $report | ConvertTo-Json | Set-Content -LiteralPath '__REPORT_FILE__' -Encoding 
     foreach ($name in $originalNames) {
         Assert-Equal "Environment restore after forced child termination: $name" "termination-sentinel-$name" $terminationReport.$name
     }
-    if ($nested.ExitCode -ne 0) {
-        throw "Nested PowerShell host returned non-zero after child termination: $($nested.ExitCode)"
+    # Forced termination should produce a non-zero child status. The nested host
+    # intentionally propagates that status; it is not a harness failure.
+    if ([int]$terminationReport.LASTEXITCODE -eq 0) {
+        throw 'Forced child termination did not produce a non-zero runner exit status.'
     }
+    Assert-Equal 'Nested host exit matches propagated child exit' ([int]$terminationReport.LASTEXITCODE) ([int]$nested.ExitCode)
 
-    # The non-zero child code was asserted above; clear it so the test host exits successfully.
+    # Clear the intentionally propagated non-zero status so the test host exits successfully.
     $global:LASTEXITCODE = 0
     Write-Output 'FOREGROUND_LAUNCHER_TESTS=PASS'
     Write-Output 'STDOUT_VISIBLE=True'
