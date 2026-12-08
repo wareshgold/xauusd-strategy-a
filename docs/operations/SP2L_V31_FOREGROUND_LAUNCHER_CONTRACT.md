@@ -36,11 +36,12 @@ The PowerShell test compiles a tiny fake child executable and invokes the launch
 3. the server offset and expected account identity are passed through;
 4. execution flags are true only with the explicit demo switch;
 5. the five process environment variables are restored after each invocation; and
-6. a non-zero child exit code is propagated.
+6. a non-zero child exit code is propagated; and
+7. an isolated nested PowerShell host restores its process environment after its fake native child is forcibly terminated.
 
 The test does not import Python, connect to MT5, access account data, create orders, or modify the operational Runner.
 
-GitHub Actions runs this contract test on Windows PowerShell. A passing CI result is necessary but not sufficient for operational approval. A local no-MT5 smoke test and a separate review of Ctrl+C/cleanup behavior are still required before considering use with the real Runner.
+GitHub Actions runs this contract test on Windows PowerShell. A passing CI result is necessary but not sufficient for operational approval. The forced-termination case is not equivalent to an interactive Ctrl+C. A local no-MT5 smoke test and a separate interactive Ctrl+C/cleanup review are still required before considering use with the real Runner.
 
 ## Not in scope
 
