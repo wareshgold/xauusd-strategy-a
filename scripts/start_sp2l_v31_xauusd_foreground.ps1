@@ -63,6 +63,7 @@ foreach ($name in $envNames) {
 $executionValue = if ($EnableDemoExecution) { 'true' } else { 'false' }
 $runnerExitCode = 1
 $locationPushed = $false
+$previousErrorActionPreference = $ErrorActionPreference
 
 try {
     [Environment]::SetEnvironmentVariable('SP2L_PENDING_SERVER_OFFSET_HOURS', [string]$ServerOffsetHours, 'Process')
@@ -82,17 +83,24 @@ try {
     Write-Host 'OUTPUT_MODE=FOREGROUND | STDOUT=VISIBLE | STDERR=VISIBLE'
     Write-Host 'Press Ctrl+C in this PowerShell window to interrupt the runner.'
 
-    # Call operator keeps the child attached to this PowerShell host and streams output.
+    # In Windows PowerShell 5.1, native stderr is surfaced on the error stream.
+    # Keep it visible without allowing ErrorActionPreference=Stop to abort cleanup.
+    $ErrorActionPreference = 'Continue'
     & $PythonExe -u $runnerScript
     $runnerExitCode = $LASTEXITCODE
     if ($null -eq $runnerExitCode) { $runnerExitCode = 1 }
 }
 finally {
-    if ($locationPushed) {
-        Pop-Location
+    try {
+        if ($locationPushed) {
+            Pop-Location
+        }
     }
-    foreach ($name in $envNames) {
-        [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+        foreach ($name in $envNames) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+        }
     }
 }
 
