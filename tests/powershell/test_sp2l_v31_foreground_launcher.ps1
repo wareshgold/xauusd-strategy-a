@@ -82,6 +82,90 @@ public class FakePython {
         Assert-Equal "Environment restore after default-off run: $name" "sentinel-$name" ([Environment]::GetEnvironmentVariable($name, 'Process'))
     }
 
+    # Exercise cleanup when an isolated fake native child is forcibly terminated.
+    # This is a process-termination test, not a claim that it reproduces an interactive Ctrl+C.
+    $longRunningSource = @'
+using System;
+using System.IO;
+using System.Threading;
+using System.Diagnostics;
+public class LongRunningFakePython {
+    public static int Main(string[] args) {
+        File.WriteAllText(Environment.GetEnvironmentVariable("FAKE_PID_FILE"),
+            Process.GetCurrentProcess().Id.ToString());
+        Thread.Sleep(Timeout.Infinite);
+        return 0;
+    }
+}
+'@
+    $longRunningPython = Join-Path $tempRoot 'long-running-python.exe'
+    $pidFile = Join-Path $tempRoot 'fake-child.pid'
+    $reportFile = Join-Path $tempRoot 'termination-report.json'
+    $nestedOutput = Join-Path $tempRoot 'nested-powershell.out'
+    $nestedError = Join-Path $tempRoot 'nested-powershell.err'
+    Add-Type -TypeDefinition $longRunningSource -Language CSharp -OutputAssembly $longRunningPython -OutputType ConsoleApplication
+
+    $wrapperFile = Join-Path $tempRoot 'invoke-launcher-and-report.ps1'
+    $wrapperSource = @'
+$ErrorActionPreference = 'Stop'
+$names = @(
+    'SP2L_PENDING_SERVER_OFFSET_HOURS',
+    'LIVE_TRADING_ENABLE',
+    'ALLOW_REAL_EXECUTION',
+    'SP2L_EXPECTED_ACCOUNT_LOGIN',
+    'SP2L_EXPECTED_ACCOUNT_SERVER'
+)
+foreach ($name in $names) {
+    [Environment]::SetEnvironmentVariable($name, "termination-sentinel-$name", 'Process')
+}
+[Environment]::SetEnvironmentVariable('FAKE_PID_FILE', '__PID_FILE__', 'Process')
+& '__LAUNCHER__' -ServerOffsetHours 2 -PythonExe '__FAKE_PYTHON__' -ExpectedAccountLogin '777777' -ExpectedAccountServer 'OtetGroup-MT5'
+$report = @{}
+foreach ($name in $names) {
+    $report[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+$report['LASTEXITCODE'] = $global:LASTEXITCODE
+$report | ConvertTo-Json | Set-Content -LiteralPath '__REPORT_FILE__' -Encoding UTF8
+'@
+    $wrapperSource = $wrapperSource.Replace('__PID_FILE__', $pidFile.Replace('\','\\'))
+    $wrapperSource = $wrapperSource.Replace('__LAUNCHER__', $launcher.Replace('\','\\'))
+    $wrapperSource = $wrapperSource.Replace('__FAKE_PYTHON__', $longRunningPython.Replace('\','\\'))
+    $wrapperSource = $wrapperSource.Replace('__REPORT_FILE__', $reportFile.Replace('\','\\'))
+    Set-Content -LiteralPath $wrapperFile -Value $wrapperSource -Encoding UTF8
+
+    $powershellExe = Join-Path $PSHOME 'powershell.exe'
+    $nestedArgs = '-NoProfile -ExecutionPolicy Bypass -File "' + $wrapperFile + '"'
+    $nested = Start-Process -FilePath $powershellExe -ArgumentList $nestedArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $nestedOutput -RedirectStandardError $nestedError
+
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while (-not (Test-Path -LiteralPath $pidFile) -and [DateTime]::UtcNow -lt $deadline -and -not $nested.HasExited) {
+        Start-Sleep -Milliseconds 100
+        $nested.Refresh()
+    }
+    if (-not (Test-Path -LiteralPath $pidFile)) {
+        if (-not $nested.HasExited) { Stop-Process -Id $nested.Id -Force }
+        throw 'Timed out waiting for the isolated fake native child to start.'
+    }
+
+    $fakeChildId = [int](Get-Content -LiteralPath $pidFile -Raw)
+    Stop-Process -Id $fakeChildId -Force
+    if (-not $nested.WaitForExit(20000)) {
+        Stop-Process -Id $nested.Id -Force
+        throw 'Nested PowerShell did not return after fake child termination.'
+    }
+    $nested.Refresh()
+    if (-not (Test-Path -LiteralPath $reportFile)) {
+        $errText = if (Test-Path -LiteralPath $nestedError) { Get-Content -LiteralPath $nestedError -Raw } else { '' }
+        throw "Cleanup report missing after child termination. NestedExit=$($nested.ExitCode) Error=$errText"
+    }
+    $terminationReport = Get-Content -LiteralPath $reportFile -Raw | ConvertFrom-Json
+    foreach ($name in $originalNames) {
+        Assert-Equal "Environment restore after forced child termination: $name" "termination-sentinel-$name" $terminationReport.$name
+    }
+    if ($nested.ExitCode -ne 0) {
+        throw "Nested PowerShell host returned non-zero after child termination: $($nested.ExitCode)"
+    }
+
     # The non-zero child code was asserted above; clear it so the test host exits successfully.
     $global:LASTEXITCODE = 0
     Write-Output 'FOREGROUND_LAUNCHER_TESTS=PASS'
