@@ -127,10 +127,10 @@ foreach ($name in $names) {
 $report['LASTEXITCODE'] = $global:LASTEXITCODE
 $report | ConvertTo-Json | Set-Content -LiteralPath '__REPORT_FILE__' -Encoding UTF8
 '@
-    $wrapperSource = $wrapperSource.Replace('__PID_FILE__', $pidFile.Replace('\','\\'))
-    $wrapperSource = $wrapperSource.Replace('__LAUNCHER__', $launcher.Replace('\','\\'))
-    $wrapperSource = $wrapperSource.Replace('__FAKE_PYTHON__', $longRunningPython.Replace('\','\\'))
-    $wrapperSource = $wrapperSource.Replace('__REPORT_FILE__', $reportFile.Replace('\','\\'))
+    $wrapperSource = $wrapperSource.Replace('__PID_FILE__', $pidFile)
+    $wrapperSource = $wrapperSource.Replace('__LAUNCHER__', $launcher)
+    $wrapperSource = $wrapperSource.Replace('__FAKE_PYTHON__', $longRunningPython)
+    $wrapperSource = $wrapperSource.Replace('__REPORT_FILE__', $reportFile)
     Set-Content -LiteralPath $wrapperFile -Value $wrapperSource -Encoding UTF8
 
     $powershellExe = Join-Path $PSHOME 'powershell.exe'
