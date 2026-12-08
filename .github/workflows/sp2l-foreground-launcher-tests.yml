@@ -1,0 +1,24 @@
+name: SP2L V3.1 Foreground Launcher Tests
+
+on:
+  push:
+    branches:
+      - "research/v31-foreground-launcher-*"
+  pull_request:
+    branches:
+      - "research/owner-v31-runner-20261201"
+    paths:
+      - "scripts/start_sp2l_v31_xauusd_foreground.ps1"
+      - "tests/powershell/test_sp2l_v31_foreground_launcher.ps1"
+      - ".github/workflows/sp2l-foreground-launcher-tests.yml"
+
+jobs:
+  powershell-5-1-contract:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run isolated foreground launcher contract tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE\tests\powershell\test_sp2l_v31_foreground_launcher.ps1"
