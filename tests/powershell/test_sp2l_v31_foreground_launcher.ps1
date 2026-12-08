@@ -82,6 +82,8 @@ public class FakePython {
         Assert-Equal "Environment restore after default-off run: $name" "sentinel-$name" ([Environment]::GetEnvironmentVariable($name, 'Process'))
     }
 
+    # The non-zero child code was asserted above; clear it so the test host exits successfully.
+    $global:LASTEXITCODE = 0
     Write-Output 'FOREGROUND_LAUNCHER_TESTS=PASS'
     Write-Output 'STDOUT_VISIBLE=True'
     Write-Output 'STDERR_VISIBLE=True'
