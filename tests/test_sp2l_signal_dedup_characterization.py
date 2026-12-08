@@ -133,9 +133,6 @@ def test_candidate_selector_is_recomputed_from_a_ten_bar_window():
     """The selector is a separate moving input; this test does not infer why B vanished."""
     tree = _tree()
     rates = _function(tree, "rates")
-    count = next(
-        kw.value.value for kw in rates.args.kwonlyargs if False
-    ) if False else None
     count_arg = next(
         arg for arg in rates.args.kwonlyargs + rates.args.args
         if arg.arg == "count"
