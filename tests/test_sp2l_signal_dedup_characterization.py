@@ -163,3 +163,48 @@ def test_candidate_selector_is_recomputed_from_a_ten_bar_window():
     }
     assert "rates" in called
     assert "find_latest_candidate" in called
+
+
+
+def test_selector_can_return_a_again_if_newer_b_is_no_longer_eligible():
+    """Synthetic selector fixture: A-B-A is possible if B vanishes from eligibility.
+
+    detect/find_first_entry are controlled stubs. This does not model or assert
+    SP2L candle geometry and does not establish why a real candidate vanished.
+    """
+    selector = _function(_tree(), "find_latest_candidate")
+    module = ast.Module(body=[selector], type_ignores=[])
+
+    eligible_setup_ends = set()
+    candidate_by_setup = {
+        2: {"trigger_time": 100, "direction": "BUY", "theoretical_entry": 10.0},
+        3: {"trigger_time": 200, "direction": "SELL", "theoretical_entry": 20.0},
+    }
+
+    def synthetic_detect(window, symbol):
+        setup_end = int(window[-1]["index"])
+        if setup_end not in eligible_setup_ends:
+            return None
+        return {"setup_id": setup_end, "symbol": symbol}
+
+    def synthetic_find_first_entry(candles, setup_end, setup):
+        return dict(candidate_by_setup[setup["setup_id"]])
+
+    namespace = {
+        "detect": synthetic_detect,
+        "find_first_entry": synthetic_find_first_entry,
+    }
+    exec(compile(ast.fix_missing_locations(module), str(RUNNER), "exec"), namespace)
+    find_candidate = namespace["find_latest_candidate"]
+    candles = [{"index": i} for i in range(5)]
+
+    eligible_setup_ends.update({2, 3})
+    first = find_candidate(candles, SYMBOL)
+    assert first["trigger_time"] == 200
+    assert first["direction"] == "SELL"
+
+    eligible_setup_ends.clear()
+    eligible_setup_ends.add(2)
+    second = find_candidate(candles, SYMBOL)
+    assert second["trigger_time"] == 100
+    assert second["direction"] == "BUY"
