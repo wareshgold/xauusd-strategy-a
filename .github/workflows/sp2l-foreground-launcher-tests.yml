@@ -6,7 +6,7 @@ on:
       - "research/v31-foreground-launcher-*"
   pull_request:
     branches:
-      - "research/v31-foreground-launcher-*"
+      - "research/owner-v31-runner-20261201"
     paths:
       - "scripts/start_sp2l_v31_xauusd_foreground.ps1"
       - "tests/powershell/test_sp2l_v31_foreground_launcher.ps1"
