@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 import hashlib
 
+import pytest
+
 from strategy_factory.adapter import build_execution_receipt
 from strategy_factory.datasets import DatasetArtifact, DatasetRegistry
 from strategy_factory.evidence import EvidenceLedger
@@ -229,9 +231,6 @@ def test_robustness_factory_currently_rejects_validation_handoff_characterizatio
 
 
 
-import pytest
-
-
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -254,11 +253,11 @@ def test_robustness_factory_rejects_dataset_identity_drift(tmp_path, field, valu
         RobustnessFactory(runner).prepare_and_run(replace(context, spec=changed_spec))
 
 
-def test_robustness_factory_rejects_dataset_artifact_size_drift(tmp_path):
+def test_robustness_factory_rejects_dataset_byte_drift(tmp_path):
     runner, context = _context(tmp_path)
     context.dataset_artifact_path.write_bytes(
         context.dataset_artifact_path.read_bytes() + b" "
     )
-    # The actual bytes now differ from the upstream SHA binding.
+    # A changed artifact cannot be accepted under the upstream SHA binding.
     with pytest.raises(RobustnessFactoryError, match="dataset SHA"):
         RobustnessFactory(runner).prepare_and_run(context)
