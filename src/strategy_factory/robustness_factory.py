@@ -13,7 +13,7 @@ from pathlib import Path
 import hashlib
 
 from .adapter import ExecutionAdapter
-from .datasets import DatasetArtifact
+from .datasets import DatasetArtifact, fingerprint_dataset
 from .handoff import ResearchHandoff, validate_evidence_bound_handoff
 from .job_events import FactoryJobEvent
 from .jobs import ResearchJobSpec
@@ -92,6 +92,46 @@ class RobustnessFactory:
                 "robustness execution_semantics does not match the upstream research record"
             )
 
+        # Bind the complete incoming dataset identity to the validated
+        # Stability record before registering it in the downstream registry.
+        # The dataset fingerprint covers revision, time window, source, and
+        # content hash; explicit comparisons keep identity/role drift legible.
+        upstream_record = context.source_record
+        incoming_dataset = context.spec.dataset
+        if incoming_dataset.dataset_id != upstream_record.dataset_id:
+            raise RobustnessFactoryError(
+                "robustness dataset identity dataset_id does not match the upstream research record"
+            )
+        if incoming_dataset.role.value != upstream_record.dataset_role:
+            raise RobustnessFactoryError(
+                "robustness dataset identity role does not match the upstream research record"
+            )
+        if incoming_dataset.data_revision != upstream_record.data_revision:
+            raise RobustnessFactoryError(
+                "robustness dataset identity data_revision does not match the upstream research record"
+            )
+        expected_dataset_fingerprint = fingerprint_dataset(
+            incoming_dataset, context.dataset_content_sha256
+        )
+        if expected_dataset_fingerprint != upstream_record.dataset_fingerprint:
+            raise RobustnessFactoryError(
+                "robustness dataset identity fingerprint does not match the upstream research record"
+            )
+        if (
+            upstream_record.dataset_content_sha256 is not None
+            and context.dataset_content_sha256 != upstream_record.dataset_content_sha256
+        ):
+            raise RobustnessFactoryError(
+                "robustness dataset SHA does not match the upstream research record"
+            )
+        if (
+            upstream_record.dataset_artifact_id is not None
+            and context.dataset_artifact_id != upstream_record.dataset_artifact_id
+        ):
+            raise RobustnessFactoryError(
+                "robustness dataset artifact id does not match the upstream research record"
+            )
+
         if context.handoff.destination_station != "robustness":
             raise RobustnessFactoryError("handoff destination must be robustness")
         if context.handoff.source_station != "stability":
@@ -115,6 +155,14 @@ class RobustnessFactory:
         actual_sha = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
         if actual_sha != context.dataset_content_sha256:
             raise RobustnessFactoryError("Robustness dataset bytes do not match handoff SHA")
+        actual_byte_size = artifact_path.stat().st_size
+        if (
+            context.source_record.dataset_byte_size is not None
+            and actual_byte_size != context.source_record.dataset_byte_size
+        ):
+            raise RobustnessFactoryError(
+                "Robustness dataset byte size does not match the upstream research record"
+            )
 
         artifact = DatasetArtifact(
             artifact_id=context.dataset_artifact_id,
