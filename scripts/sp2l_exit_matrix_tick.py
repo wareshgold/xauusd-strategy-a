@@ -166,28 +166,52 @@ class Exit:
     act: float | None = None        # activation, price units
     act_r: float | None = None      # activation, multiple of risk
     be_r: float | None = None       # move SL to entry after this many R
-    part_r: float | None = None     # close half at this many R (needs 2x volume)
+    part_r: float | None = None     # close part of the position at this many R
+    part_frac: float = 0.5          # fraction closed at part_r (needs extra volume)
+    sl_frac: float = 1.0            # initial stop as a fraction of the signal risk
+    swing: int | None = None        # trail behind the extreme of the last N bars
+    atr: float | None = None        # trail distance, multiple of 14-bar M1 range
+    steps: tuple = ()               # ((reached_R, locked_R), ...)
+    max_min: float | None = None    # close at market after this many minutes
+    stale_min: float | None = None  # close if not in profit after this many minutes
 
 
 CURRENT = "CURRENT tp4R trail0.4 act0.4"
+STEPS = ((2, 1), (3, 2), (4, 3), (5, 4))
 VARIANTS = [
     Exit(CURRENT, 4, trail=0.4, act=0.4),
-    Exit("tp4R trail1 act1", 4, trail=1.0, act=1.0),
-    Exit("tp4R trail2 act2", 4, trail=2.0, act=2.0),
-    Exit("tp4R trail0.5R act0.5R", 4, trail_r=0.5, act_r=0.5),
-    Exit("tp4R trail1R act1R", 4, trail_r=1.0, act_r=1.0),
-    Exit("fixed tp0.5R", 0.5),
-    Exit("fixed tp1R", 1),
-    Exit("fixed tp1.5R", 1.5),
-    Exit("fixed tp2R", 2),
+    # fixed targets
     Exit("fixed tp3R", 3),
     Exit("fixed tp4R", 4),
-    Exit("tp2R be@1R", 2, be_r=1),
-    Exit("tp3R be@1R", 3, be_r=1),
-    Exit("tp4R be@1R", 4, be_r=1),
-    Exit("half@1R rest tp3R be@1R", 3, be_r=1, part_r=1),
-    Exit("half@1R rest tp4R trail1R", 4, trail_r=1.0, act_r=1.0, part_r=1),
+    Exit("fixed tp6R", 6),
+    Exit("fixed tp8R", 8),
+    # late trailing
+    Exit("tp4R trail1R act2R", 4, trail_r=1.0, act_r=2.0),
+    Exit("tp6R trail1R act2R", 6, trail_r=1.0, act_r=2.0),
+    Exit("tp6R trail2R act2R", 6, trail_r=2.0, act_r=2.0),
     Exit("no tp trail1R act1R", None, trail_r=1.0, act_r=1.0),
+    # step lock and breakeven
+    Exit("tp6R step 2>1 3>2 4>3", 6, steps=STEPS),
+    Exit("tp4R step 2>0.5 3>1.5", 4, steps=((2, 0.5), (3, 1.5))),
+    Exit("tp4R be@2R", 4, be_r=2),
+    Exit("tp6R be@2R", 6, be_r=2),
+    Exit("part 50%@2R rest tp6R be@2R", 6, be_r=2, part_r=2),
+    # market-structure and volatility trailing
+    Exit("tp6R swing5 act1R", 6, swing=5, act_r=1.0),
+    Exit("tp6R swing10 act1R", 6, swing=10, act_r=1.0),
+    Exit("no tp swing20 act1R", None, swing=20, act_r=1.0),
+    Exit("tp6R atr3 act1R", 6, atr=3.0, act_r=1.0),
+    Exit("tp6R atr5 act1R", 6, atr=5.0, act_r=1.0),
+    # smaller initial stop (R is still measured on the signal risk)
+    Exit("tp4R sl0.5", 4, sl_frac=0.5),
+    Exit("tp4R sl0.7", 4, sl_frac=0.7),
+    Exit("tp3R sl0.5", 3, sl_frac=0.5),
+    # time based
+    Exit("tp4R stale10m", 4, stale_min=10),
+    Exit("tp4R stale20m", 4, stale_min=20),
+    Exit("tp4R max30m", 4, max_min=30),
+    Exit("tp4R max60m", 4, max_min=60),
+    Exit("CURRENT + stale10m", 4, trail=0.4, act=0.4, stale_min=10),
 ]
 
 
@@ -208,15 +232,22 @@ def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit, pr
     dist = v.trail if v.trail is not None else (v.trail_r * risk if v.trail_r else None)
     act = v.act if v.act is not None else (v.act_r * risk if v.act_r is not None else None)
     opened = entry if price_open is None else price_open
+    sl = entry - s * v.sl_frac * risk
     stop, extreme = sl, opened
     part_px = None if v.part_r is None else entry + s * v.part_r * risk
     part_done = False
 
     def result(j, price):
         pnl = s * (price - opened)
-        return j, (0.5 * s * (part_px - opened) + 0.5 * pnl) if part_done else pnl
+        if part_done:
+            pnl = v.part_frac * s * (part_px - opened) + (1 - v.part_frac) * pnl
+        return j, pnl
 
     k = int(np.searchsorted(m.first, fill, side="right")) - 1
+    if v.atr is not None and k > 0:
+        dist = v.atr * float(np.mean(m.high[max(0, k - 14):k] - m.low[max(0, k - 14):k]))
+    t0 = int(m.t[fill])
+    stale_done = False
     for b in range(k, len(m.first)):
         i0, i1 = max(int(m.first[b]), fill + 1), int(m.end[b])
         if i0 >= i1:
@@ -228,8 +259,14 @@ def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit, pr
         move = s * (extreme - opened)
         if dist is not None and move >= act and move > 0:
             want = extreme - s * dist
+        levels = [] if want is None else [want]
         if v.be_r is not None and move >= v.be_r * risk:
-            want = opened if want is None else (max(want, opened) if buy else min(want, opened))
+            levels.append(opened)
+        levels += [opened + s * lock * risk for reach, lock in v.steps if move >= reach * risk]
+        if v.swing is not None and b - 1 > k and move >= act:
+            lo = max(0, b - v.swing)                # 0.2 covers the spread
+            levels.append(m.low[lo:b].min() - 0.2 if buy else m.high[lo:b].max() + 0.2)
+        want = (max(levels) if buy else min(levels)) if levels else None
         seg = px[i0:i1]
         stops = np.full(len(seg), stop)
         if want is not None and s * (want - stop) > 1e-9:
@@ -248,6 +285,17 @@ def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit, pr
             hp = first_true(seg >= part_px - 1e-9) if buy else first_true(seg <= part_px + 1e-9)
             if hp is not None and (hit_sl is None or hp < hit_sl):
                 part_done = True
+        timed = None
+        if v.max_min is not None:
+            timed = first_true(m.t[i0:i1] >= t0 + v.max_min * MIN_MS)
+        if v.stale_min is not None and not stale_done:
+            h = first_true(m.t[i0:i1] >= t0 + v.stale_min * MIN_MS)
+            if h is not None:
+                stale_done = True
+                if s * (seg[h] - opened) <= 0:
+                    timed = h if timed is None else min(timed, h)
+        if timed is not None and (hit_sl is None or timed < hit_sl) and (hit_tp is None or timed < hit_tp):
+            return result(i0 + timed, float(seg[timed]))
         if hit_sl is not None and (hit_tp is None or hit_sl < hit_tp):
             return result(i0 + hit_sl, float(seg[hit_sl]))   # stop fills at market
         if hit_tp is not None:
@@ -309,6 +357,14 @@ def bootstrap_ci(trades, n=2000, seed=1):
     return tuple(np.percentile(s[:, 0] / s[:, 1], [2.5, 97.5]))
 
 
+def month_score(trades):
+    months = {}
+    for t in trades:
+        d = day_of(t["fill_time"])
+        months[(d.year, d.month)] = months.get((d.year, d.month), 0.0) + t["R"]
+    return f"{sum(x > 0 for x in months.values())}/{len(months)}"
+
+
 def summarise(name, trades, stats, split_ms):
     r = np.array([t["R"] for t in trades])
     if not len(r):
@@ -325,7 +381,8 @@ def summarise(name, trades, stats, split_ms):
             "maxDD_R": round(float((np.maximum.accumulate(np.r_[0, eq]) - np.r_[0, eq]).max()), 2),
             "net_price": round(sum(t["pnl_price"] for t in trades), 2),
             "netR_before_split": round(sum(old), 2), "n_before": len(old),
-            "netR_after_split": round(sum(new), 2), "n_after": len(new), **stats}
+            "netR_after_split": round(sum(new), 2), "n_after": len(new),
+            "pos_months": month_score(trades), **stats}
 
 
 def write_csv(path, rows):
@@ -378,11 +435,15 @@ def main():
     rows.sort(key=lambda r: r.get("avgR", -1e9), reverse=True)
     write_csv(out / "exit_matrix.csv", rows)
     cols = ["variant", "trades", "win%", "netR", "avgR", "avgR_lo95", "avgR_hi95", "PF", "maxDD_R",
-            "netR_before_split", "netR_after_split"]
+            "netR_before_split", "netR_after_split",
+            "pos_months", "net_price"]
     width = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in cols}
     print("\n" + "  ".join(c.ljust(width[c]) for c in cols))
     for r in rows:
         print("  ".join(str(r.get(c, "")).ljust(width[c]) for c in cols))
+    print(f"\nSELECTION CHECK: best 3 before {a.split}, and what they did afterwards")
+    for r in sorted(rows, key=lambda r: r.get("netR_before_split", -1e9), reverse=True)[:3]:
+        print(f"  {r['variant']}: before {r.get('netR_before_split')}R -> after {r.get('netR_after_split')}R")
     print(f"\nfill model: {a.fill}\n{check}\nfiles: {out}")
 
 
