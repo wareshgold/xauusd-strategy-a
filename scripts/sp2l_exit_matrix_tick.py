@@ -8,7 +8,8 @@ Emulated like the live runner:
   * polls every 2 s and sees only the forming M1 bar as it was at that moment
   * SELL LIMIT at the high-so-far (BUY: low-so-far); rejected if not placeable
   * one pending order OR position at a time; pending order expires after 30 min
-  * an order fills only if a later tick really reaches it
+  * an order fills only if a later tick really reaches it, at that tick's
+    price (the demo account gives price improvement; --fill limit removes it)
   * exits on bid/ask ticks; trailing moves once per completed M1 bar
 Not emulated: restarts, disconnects, broker rejections, stop slippage beyond
 the recorded tick, swap.
@@ -194,21 +195,26 @@ def first_true(mask):
     return int(np.argmax(mask)) if mask.any() else None
 
 
-def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit):
-    """Return (exit_index, pnl in price units per unit volume) or None if open."""
+def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit, price_open=None):
+    """Return (exit_index, pnl in price units per unit volume) or None if open.
+
+    SL/TP levels come from the signal entry; trailing, breakeven and P&L are
+    measured from the real fill price, like the runner.
+    """
     s = 1 if buy else -1
     px = m.bid if buy else m.ask                    # price that closes the trade
     risk = abs(entry - sl)
     tp = None if v.tp_r is None else entry + s * v.tp_r * risk
     dist = v.trail if v.trail is not None else (v.trail_r * risk if v.trail_r else None)
     act = v.act if v.act is not None else (v.act_r * risk if v.act_r is not None else None)
-    stop, extreme = sl, entry
+    opened = entry if price_open is None else price_open
+    stop, extreme = sl, opened
     part_px = None if v.part_r is None else entry + s * v.part_r * risk
     part_done = False
 
     def result(j, price):
-        pnl = s * (price - entry)
-        return j, (0.5 * v.part_r * risk + 0.5 * pnl) if part_done else pnl
+        pnl = s * (price - opened)
+        return j, (0.5 * s * (part_px - opened) + 0.5 * pnl) if part_done else pnl
 
     k = int(np.searchsorted(m.first, fill, side="right")) - 1
     for b in range(k, len(m.first)):
@@ -219,11 +225,11 @@ def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit):
         want = None
         if b - 1 > k:
             extreme = max(extreme, m.high[b - 1]) if buy else min(extreme, m.low[b - 1])
-        move = s * (extreme - entry)
+        move = s * (extreme - opened)
         if dist is not None and move >= act and move > 0:
             want = extreme - s * dist
         if v.be_r is not None and move >= v.be_r * risk:
-            want = entry if want is None else (max(want, entry) if buy else min(want, entry))
+            want = opened if want is None else (max(want, opened) if buy else min(want, opened))
         seg = px[i0:i1]
         stops = np.full(len(seg), stop)
         if want is not None and s * (want - stop) > 1e-9:
@@ -249,7 +255,7 @@ def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit):
     return None
 
 
-def simulate(m: Market, sigs, v: Exit, ttl_ms: float, commission: float):
+def simulate(m: Market, sigs, v: Exit, ttl_ms: float, commission: float, improve: bool = True):
     trades, busy_until = [], -1
     stats = {"signals": len(sigs), "busy": 0, "not_placeable": 0, "expired": 0, "open": 0}
     for j, c in sigs:
@@ -270,7 +276,8 @@ def simulate(m: Market, sigs, v: Exit, ttl_ms: float, commission: float):
             continue
         fill = j + 1 + f
         # the fill tick itself may already be beyond the stop (gap)
-        done = manage(m, fill, buy, entry, sl, v)
+        price_open = float(seg[f]) if improve else entry
+        done = manage(m, fill, buy, entry, sl, v, price_open)
         if done is None:
             stats["open"] += 1
             break
@@ -278,7 +285,7 @@ def simulate(m: Market, sigs, v: Exit, ttl_ms: float, commission: float):
         busy_until = x
         risk = abs(entry - sl)
         trades.append({"signal_time": int(m.t[j]), "fill_time": int(m.t[fill]), "exit_time": int(m.t[x]),
-                       "direction": c["direction"], "entry": entry, "sl": sl, "risk": risk,
+                       "direction": c["direction"], "entry": entry, "fill": price_open, "sl": sl, "risk": risk,
                        "pnl_price": pnl - commission, "R": (pnl - commission) / risk})
     return trades, stats
 
@@ -336,6 +343,8 @@ def main():
     ap.add_argument("--split", default="2026-11-01", help="date the current config was frozen")
     ap.add_argument("--commission", type=float, default=0.05, help="round trip, price units (0.05$ per 0.01 lot)")
     ap.add_argument("--poll", type=float, default=2.0)
+    ap.add_argument("--fill", choices=["tick", "limit"], default="tick",
+                    help="tick: fill at the market price that reached the limit; limit: no improvement")
     ap.add_argument("--ttl-min", type=float, default=30.0, help="0 = pending orders never expire")
     ap.add_argument("--mt5-path")
     ap.add_argument("--cache", default=str(HERE.parent / "artifacts" / "tick_cache"))
@@ -356,9 +365,12 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     for v in VARIANTS:
-        trades, stats = simulate(m, sigs, v, ttl_ms, a.commission)
+        trades, stats = simulate(m, sigs, v, ttl_ms, a.commission, a.fill == "tick")
         rows.append(summarise(v.name, trades, stats, split_ms))
         if v.name == CURRENT:
+            new = [t["pnl_price"] for t in trades if t["fill_time"] >= split_ms]
+            check = (f"CHECK against MT5 history since {a.split} (0.01 lot): trades {len(new)} "
+                     f"wins {sum(x > 0 for x in new)} net_usd {round(sum(new), 2)}")
             write_csv(out / "current_trades.csv", [
                 {**t, **{k: datetime.fromtimestamp(t[k] / 1000, timezone.utc).strftime("%F %T")
                          for k in ("signal_time", "fill_time", "exit_time")}} for t in trades])
@@ -371,7 +383,7 @@ def main():
     print("\n" + "  ".join(c.ljust(width[c]) for c in cols))
     for r in rows:
         print("  ".join(str(r.get(c, "")).ljust(width[c]) for c in cols))
-    print(f"\nfiles: {out}")
+    print(f"\nfill model: {a.fill}\n{check}\nfiles: {out}")
 
 
 if __name__ == "__main__":
