@@ -15,7 +15,7 @@ the recorded tick, swap.
 """
 from __future__ import annotations
 
-import argparse, csv, sys
+import argparse, csv, sys, time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -31,6 +31,17 @@ MIN_MS = 60_000
 
 
 # ---------------------------------------------------------------- data ----
+def fetch_day(mt5, symbol, day, tries=4):
+    """A first request for old history often fails while the terminal syncs."""
+    for attempt in range(tries):
+        t = mt5.copy_ticks_range(symbol, day, day + timedelta(days=1), mt5.COPY_TICKS_ALL)
+        if t is not None:
+            return t
+        if attempt + 1 < tries:
+            time.sleep(3 * (attempt + 1))
+    return None
+
+
 def download(symbol, start, end, cache: Path, mt5_path=None):
     """One .npz per day, so an interrupted download resumes."""
     import MetaTrader5 as mt5
@@ -40,19 +51,24 @@ def download(symbol, start, end, cache: Path, mt5_path=None):
     try:
         if not mt5.symbol_select(symbol, True):
             raise SystemExit(f"symbol not available: {symbol}")
-        day = start
+        day, failed = start, []
         while day < end:
             f = cache / f"{symbol}_{day:%Y%m%d}.npz"
             unfinished = day + timedelta(days=2) > datetime.now(timezone.utc)
             if unfinished or not f.exists():
-                t = mt5.copy_ticks_range(symbol, day, day + timedelta(days=1), mt5.COPY_TICKS_ALL)
+                t = fetch_day(mt5, symbol, day)
                 if t is None:
-                    raise SystemExit(f"tick download failed {day:%F}: {mt5.last_error()}")
+                    failed.append(f"{day:%F}")
+                    print(f"{day:%F}: FAILED {mt5.last_error()}", flush=True)
+                    day += timedelta(days=1)
+                    continue
                 if len(t):
                     keep = (t["bid"] > 0) & (t["ask"] > 0) & (t["time_msc"] < int((day + timedelta(days=1)).timestamp() * 1000))
                     np.savez_compressed(f, t=t["time_msc"][keep], b=t["bid"][keep], a=t["ask"][keep])
                 print(f"{day:%F}: {len(t)} ticks", flush=True)
             day += timedelta(days=1)
+        if failed:
+            print(f"WARNING: no ticks for {len(failed)} day(s): {', '.join(failed)}", flush=True)
     finally:
         mt5.shutdown()
 
