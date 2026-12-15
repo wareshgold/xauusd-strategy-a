@@ -219,7 +219,7 @@ def first_true(mask):
     return int(np.argmax(mask)) if mask.any() else None
 
 
-def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit, price_open=None):
+def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit, price_open=None, tp_price=None):
     """Return (exit_index, pnl in price units per unit volume) or None if open.
 
     SL/TP levels come from the signal entry; trailing, breakeven and P&L are
@@ -229,6 +229,8 @@ def manage(m: Market, fill: int, buy: bool, entry: float, sl: float, v: Exit, pr
     px = m.bid if buy else m.ask                    # price that closes the trade
     risk = abs(entry - sl)
     tp = None if v.tp_r is None else entry + s * v.tp_r * risk
+    if tp_price is not None:
+        tp = tp_price
     dist = v.trail if v.trail is not None else (v.trail_r * risk if v.trail_r else None)
     act = v.act if v.act is not None else (v.act_r * risk if v.act_r is not None else None)
     opened = entry if price_open is None else price_open
