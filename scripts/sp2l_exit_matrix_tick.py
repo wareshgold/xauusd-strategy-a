@@ -409,11 +409,15 @@ def main():
     ap.add_argument("--cache", default=str(HERE.parent / "artifacts" / "tick_cache"))
     ap.add_argument("--out", default=str(HERE.parent / "artifacts" / "exit_matrix_tick"))
     ap.add_argument("--no-download", action="store_true")
+    ap.add_argument("--download-only", action="store_true", help="fetch the ticks and stop, without running any matrix")
     a = ap.parse_args()
     utc = lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
     start, end, cache, out = utc(a.start), utc(a.end), Path(a.cache), Path(a.out)
     if not a.no_download:
         download(a.symbol, start, end, cache, a.mt5_path)
+        if a.download_only:
+            print("download finished; nothing was simulated")
+            return
     m = make_market(*load(a.symbol, start, end, cache))
     print(f"data: {day_of(m.t[0])} .. {day_of(m.t[-1])}  ticks={len(m.t):,}  M1 bars={len(m.first):,}")
     print("building signals (takes a few minutes)...", flush=True)

@@ -194,6 +194,23 @@ SPECS = {
 }
 
 
+# Time windows named in the time-analysis video, chart (broker) clock. Fixed here,
+# before any result was seen. The video gives no window list specific to gold, so
+# these are descriptive only and are not used to filter trades.
+WINDOWS = [("08-09", 8, 9), ("10-13", 10, 13), ("13-15:30", 13, 15.5), ("15:30-16:30", 15.5, 16.5),
+           ("16:30-18", 16.5, 18), ("18-21", 18, 21), ("21-23", 21, 23)]
+
+
+def by_window(trades, m_t_unused=None):
+    out = {}
+    for name, lo, hi in WINDOWS:
+        sel = [t for t in trades if lo <= ((t["fill_time"] // 60000) % 1440) / 60 < hi]
+        out[name] = (len(sel), round(sum(t["R"] for t in sel), 1))
+    rest = [t for t in trades if not any(lo <= ((t["fill_time"] // 60000) % 1440) / 60 < hi for _, lo, hi in WINDOWS)]
+    out["other"] = (len(rest), round(sum(t["R"] for t in rest), 1))
+    return out
+
+
 def all_setups(m):
     saved, out = cfg.P_GAP_PRICE, {}
     try:
@@ -211,6 +228,7 @@ def main():
     ap.add_argument("--start", default="2026-09-01")
     ap.add_argument("--end", default="2026-12-15")
     ap.add_argument("--split", default="2026-11-01")
+    ap.add_argument("--only", help="comma separated variant names to run; default all")
     ap.add_argument("--commission", type=float, default=0.05)
     ap.add_argument("--cache", default=str(HERE.parent / "artifacts" / "tick_cache"))
     ap.add_argument("--out", default=str(HERE.parent / "artifacts" / "sources_matrix_tick"))
@@ -220,9 +238,16 @@ def main():
     print(f"data: {x.day_of(m.t[0])} .. {x.day_of(m.t[-1])}  ticks={len(m.t):,}")
     split_ms = utc(a.split).timestamp() * 1000
     sigs, found, trend = x.signals(m, 2000), all_setups(m), ema(m.close)
-    rows = []
+    rows, windows = [], {}
+    keep = {n.strip() for n in a.only.split(",")} if a.only else set(SPECS)
+    unknown = keep - set(SPECS)
+    if unknown:
+        raise SystemExit(f"unknown variant(s): {sorted(unknown)}")
     for name, spec in SPECS.items():
+        if name not in keep:
+            continue
         trades = run(m, found, sigs, trend, spec, a.commission)
+        windows[name] = by_window(trades)
         rows.append(x.summarise(name, trades, {}, split_ms))
         print(f"done: {name}", flush=True)
     out = Path(a.out)
@@ -234,6 +259,11 @@ def main():
     print("\n" + "  ".join(c.ljust(width[c]) for c in cols))
     for r in rows:
         print("  ".join(str(r.get(c, "")).ljust(width[c]) for c in cols))
+    print("\nnetR (trades) per source time window, by fill time on the chart clock; descriptive only")
+    names = [w[0] for w in WINDOWS] + ["other"]
+    print("  ".join(["variant".ljust(24)] + [n.ljust(12) for n in names]))
+    for v, w in windows.items():
+        print("  ".join([v.ljust(24)] + [f"{w[n][1]:+.1f} ({w[n][0]})".ljust(12) for n in names]))
     passed = [r["variant"] for r in rows if r.get("netR_before_split", 0) > 0
               and r.get("netR_after_split", 0) > 0 and r.get("net_price", 0) > 0]
     print(f"\npositive in BOTH periods and in USD: {passed or 'none'}")
