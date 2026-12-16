@@ -51,7 +51,7 @@ def setups(m):
     return out
 
 
-def rest_order(m, i, buy, follow, max_bars, ttl_ms):
+def rest_order(m, i, buy, follow, max_bars, ttl_ms, sl=None, max_sl=None, retry=False):
     """Work one resting limit. Returns (fill_tick, entry, sl, price_open, D, end_tick).
 
     fill_tick is None when nothing filled; end_tick is then the last tick on
@@ -60,7 +60,9 @@ def rest_order(m, i, buy, follow, max_bars, ttl_ms):
     s = 1 if buy else -1
     near = m.low if buy else m.high            # pullback side of a candle
     book = m.ask if buy else m.bid             # side that fills the limit
-    sl = float(m.low[i - 2] if buy else m.high[i - 2])
+    if sl is None:
+        sl = float(m.low[i - 2] if buy else m.high[i - 2])
+    max_sl = cfg.MAX_SL_DISTANCE if max_sl is None else max_sl
     wanted, live, placed_at, last = float(near[i]), None, None, -1
     for k in range(i + 1, len(m.first)):
         if max_bars is not None and k > i + max_bars:
@@ -71,19 +73,23 @@ def rest_order(m, i, buy, follow, max_bars, ttl_ms):
         if placed_at is not None and m.t[i0] > placed_at + ttl_ms:
             break
         risk = s * (wanted - sl)
-        if risk <= 0 or risk > cfg.MAX_SL_DISTANCE:
+        if risk <= 0 or risk > max_sl:
             break                               # the runner discards such setups
-        if wanted != live and s * (book[i0] - wanted) > 1e-9:
-            live = wanted                       # accepted by the broker
-            if placed_at is None:
-                placed_at = int(m.t[i0])
+        start = i0
+        if wanted != live:
+            ok = s * (book[i0:i1] if retry else book[i0:i0 + 1]) > s * wanted + 1e-9
+            j = x.first_true(ok)
+            if j is not None:
+                live, start = wanted, i0 + j    # accepted by the broker
+                if placed_at is None:
+                    placed_at = int(m.t[start])
         if live is None:
             continue
         stop_at = i1 if placed_at is None else min(i1, int(np.searchsorted(m.t, placed_at + ttl_ms, side="right")))
-        seg = book[i0 + 1:stop_at]
+        seg = book[start + 1:stop_at]
         hit = x.first_true(seg <= live + 1e-9) if buy else x.first_true(seg >= live - 1e-9)
         if hit is not None:
-            f = i0 + 1 + hit
+            f = start + 1 + hit
             price = float(seg[hit])
             so_far = m.bid[i0:f + 1]
             if buy:
