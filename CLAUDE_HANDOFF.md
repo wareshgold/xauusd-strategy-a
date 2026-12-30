@@ -24,7 +24,7 @@ This branch is based on the verified SP2L V3.1 runner commit and therefore conta
 
 - `scripts/run_sp2l_v3_1_xauusd_forward_test.py`
 - `scripts/sp2l_v3_1_rr4_act40_config.py`
-- `run_sp2l_author_replica_multi_symbol_forward_test.py` (locate and inspect in repository)
+- `scripts/run_sp2l_author_replica_multi_symbol_forward_test.py`
 - V3.1 trailing/state/lifecycle helpers and associated tests (locate by imports and references).
 
 Known reference configuration in `scripts/sp2l_v3_1_rr4_act40_config.py`:
