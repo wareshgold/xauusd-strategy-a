@@ -35,7 +35,7 @@ Acquire the latest available 1–3 months of XAUUSD M1 data independently. Prefe
 Before coding, inventory the repository, inspect the runner/config/helpers/tests, map the actual call graph, and create a source audit. The key V3.1 files include:
 - `scripts/run_sp2l_v3_1_xauusd_forward_test.py`
 - `scripts/sp2l_v3_1_rr4_act40_config.py`
-- The imported generic runner and all imported strategy/trailing/lifecycle helpers.
+- `scripts/run_sp2l_author_replica_multi_symbol_forward_test.py` (the imported generic runner), plus all imported strategy/trailing/lifecycle helpers.
 - Tests that pin behavior.
 
 Do not infer a rule from a parameter name alone. Explicitly classify every rule:
